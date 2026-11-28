@@ -1,81 +1,113 @@
 """
 src/parsers/education_parser.py
-Robust deterministic education parser with accurate institution detection,
-degree and field of study separation, GPA/percentage extraction, and date normalization.
+Robust deterministic education parser with block-first segmentation,
+multi-degree association, coursework capture, and typed candidate tracking.
 """
 
 from __future__ import annotations
 
 import re
-from typing import List, Optional, Tuple
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Pattern, Tuple
 
-from src.parsers.date_parser import parse_date_range
+from src.parsers.date_parser import parse_date_details, parse_date_range
+from src.parsers.knowledge_base import load_knowledge_base
 from src.schemas import EducationItem
 
-# Ordered patterns: compound degrees (Bachelor of Technology, etc.) match first
-DEGREE_KEYWORDS = [
-    r'Bachelor\s+of\s+(?:Technology|Engineering|Science|Commerce|Arts|Business\s+Administration|Computer\s+Applications)',
-    r'Master\s+of\s+(?:Technology|Engineering|Science|Commerce|Arts|Business\s+Administration|Computer\s+Applications)',
-    r'Bachelor(?:\'s)?(?:\s+Degree)?',
-    r'Master(?:\'s)?(?:\s+Degree)?',
-    r'B\.?Tech(?:nology)?',
-    r'M\.?Tech(?:nology)?',
-    r'B\.?S\.?c?',
-    r'M\.?S\.?c?',
-    r'B\.?E\.?',
-    r'M\.?E\.?',
-    r'BCA',
-    r'MCA',
-    r'B\.?B\.?A',
-    r'M\.?B\.?A',
-    r'Ph\.?D\.?',
-    r'Diploma',
-    r'Higher Secondary(?:\s+School)?',
-    r'Senior Secondary',
-    r'Class\s+XII|\b12th\b|\b10th\b',
+_KB = load_knowledge_base()
+_EDU_KB = _KB.get("education_rules", {})
+
+DEGREE_KEYWORDS: List[str] = list(_EDU_KB.get("degree_patterns", []))
+_STRICT_ACRONYMS_SET = {"BE", "ME", "BS", "MS", "BA", "MA", "AA", "AS", "BSc", "MSc", "B.E.", "M.E.", "B.Sc.", "M.Sc."}
+_STRICT_DEGREE_RE = re.compile(
+    r"\b(B\.?E\.?|M\.?E\.?|B\.?S\.?c?|M\.?S\.?c?|B\.?A\.?|M\.?A\.?|A\.?A\.?|A\.?S\.?)\b"
+)
+
+_COMPILED_DEGREE_PATTERNS: List[Pattern[str]] = [
+    re.compile(rf"\b({pat})\b", re.IGNORECASE) for pat in DEGREE_KEYWORDS
 ]
 
-INSTITUTION_KEYWORDS = [
-    "university", "institute", "college", "school", "academy", "polytechnic",
-    "vidyalaya", "campus", "lnct", "iit", "nit", "iiit", "bits",
+INSTITUTION_KEYWORDS: List[str] = list(_EDU_KB.get("institution_indicators", []))
+
+_FIELDS_OF_STUDY: List[str] = sorted(
+    _EDU_KB.get("fields_of_study", []), key=len, reverse=True
+)
+_FIELD_FALLBACK_RE: Optional[Pattern[str]] = (
+    re.compile(
+        r"\b(?:" + "|".join(re.escape(f) for f in _FIELDS_OF_STUDY) + r")\b",
+        re.IGNORECASE,
+    )
+    if _FIELDS_OF_STUDY
+    else None
+)
+
+GRADE_PATTERNS: List[Pattern[str]] = [
+    re.compile(pat) for pat in _EDU_KB.get("grade_patterns", [])
 ]
 
-GRADE_PATTERNS = [
-    re.compile(r'(?:CGPA|GPA|Grade|Score)[:\s]*([0-9]+(?:\.[0-9]+)?(?:\s*/\s*[0-9]+(?:\.[0-9]+)?)?)', re.I),
-    re.compile(r'([0-9]{2}(?:\.[0-9]+)?)\s*%', re.I),
-    re.compile(r'\b([0-9]\.[0-9]{1,2}\s*/\s*(?:4|10)(?:\.0)?)\b', re.I),
-]
+# Patterns for coursework, minors, or specializations that belong inside an education block
+COURSEWORK_RE = re.compile(
+    r"^(?:relevant\s+coursework|coursework|core\s+courses|courses|minor(?:\s+in)?|major(?:\s+in)?|specialization(?:\s+in)?|honors?)\s*[:\-–|]\s*(.+)$",
+    re.IGNORECASE,
+)
+COURSEWORK_LINE_START_RE = re.compile(
+    r"^(?:relevant\s+coursework|coursework|courses|minor|major|specialization|honors)\b",
+    re.IGNORECASE,
+)
+
+
+@dataclass
+class EducationBlock:
+    """Internal model for an segmented education entry candidate with evidence tracking."""
+    raw_lines: List[str] = field(default_factory=list)
+    degree_candidates: List[str] = field(default_factory=list)
+    institution_candidates: List[str] = field(default_factory=list)
+    field_candidates: List[str] = field(default_factory=list)
+    date_candidates: List[Tuple[Optional[str], Optional[str]]] = field(default_factory=list)
+    grade_candidates: List[str] = field(default_factory=list)
+    coursework: List[str] = field(default_factory=list)
+    confidence: float = 0.0
+    source_spans: List[Tuple[int, int]] = field(default_factory=list)
 
 
 def extract_degree_and_field(text: str) -> Tuple[Optional[str], Optional[str]]:
     """
     Identifies degree title and field of study (specialization) cleanly without
-    splitting on 'of' inside 'Bachelor of Technology' or 'Master of Science'.
+    splitting on 'of' inside 'Bachelor of Technology' or matching ordinary words like 'be'.
     """
     degree: Optional[str] = None
     field: Optional[str] = None
 
-    # 1. Match core degree name
-    for pattern in DEGREE_KEYWORDS:
-        match = re.search(rf'\b({pattern})\b', text, re.IGNORECASE)
+    # 1. Match core degree patterns (ordered compound-first)
+    for pat in _COMPILED_DEGREE_PATTERNS:
+        match = pat.search(text)
         if match:
             degree = match.group(1).strip()
-            # Look for "in <Field>" immediately after the degree or anywhere on the line
-            in_match = re.search(rf'{re.escape(degree)}\s+(?:in|–|-)\s+([^,\n\(\)\|]+)', text, re.I)
+            in_match = re.search(
+                rf"{re.escape(degree)}\s+(?:in|of|–|-)\s+([^,\n\(\)\|]+)", text, re.I
+            )
             if in_match:
-                field = in_match.group(1).strip()
+                candidate_field = in_match.group(1).strip()
+                if not is_institution_line(candidate_field) and not extract_grade(candidate_field):
+                    field = candidate_field
             break
 
-    # 2. Fallback check for field of study keywords if not extracted via "in <Field>"
-    if not field:
-        field_match = re.search(
-            r'\b(?:Computer Science(?: and Engineering)?|Information Technology|'
-            r'Mechanical Engineering|Electrical Engineering|Civil Engineering|'
-            r'Electronics and Communication|Data Science|Artificial Intelligence|'
-            r'Software Engineering)\b',
-            text,
-            re.I,
-        )
+    # 1b. Strict uppercase acronyms (e.g. 'BE', 'BS', 'ME', 'MS', 'BA', 'MA')
+    if not degree:
+        strict_match = _STRICT_DEGREE_RE.search(text)
+        if strict_match:
+            candidate = strict_match.group(1)
+            if "." in candidate or candidate in _STRICT_ACRONYMS_SET:
+                degree = candidate
+                in_match = re.search(
+                    rf"{re.escape(degree)}\s+(?:in|–|-)\s+([^,\n\(\)\|]+)", text, re.I
+                )
+                if in_match:
+                    field = in_match.group(1).strip()
+
+    # 2. Fallback check for field of study keywords
+    if not field and _FIELD_FALLBACK_RE is not None:
+        field_match = _FIELD_FALLBACK_RE.search(text)
         if field_match:
             field = field_match.group(0).strip()
 
@@ -85,77 +117,195 @@ def extract_degree_and_field(text: str) -> Tuple[Optional[str], Optional[str]]:
 def is_institution_line(line: str) -> bool:
     """Checks if a given line contains an educational institution name."""
     lower = line.lower()
-    return any(k in lower for k in INSTITUTION_KEYWORDS)
+    return any(
+        re.search(rf"\b{re.escape(k)}\b", lower) if len(k) <= 4 else k in lower
+        for k in INSTITUTION_KEYWORDS
+    )
 
 
-def extract_grade(text: str) -> Optional[str]:
-    """Extracts GPA, CGPA, or percentage value."""
-    for pattern in GRADE_PATTERNS:
-        match = pattern.search(text)
-        if match:
-            return match.group(1).strip()
+def _extract_institution_from_segment(text: str) -> Optional[str]:
+    """Extracts institution name cleanly from a segmented text snippet."""
+    for segment in re.split(r"[,|–—;]", text):
+        clean_seg = segment.strip()
+        if is_institution_line(clean_seg):
+            # Avoid returning entire line if it contains degree or dates
+            deg, _ = extract_degree_and_field(clean_seg)
+            dates = parse_date_range(clean_seg)
+            if not deg and not dates[0] and not dates[1]:
+                return clean_seg
+            # If segment has institution keyword, clean off date or grade tails
+            sub = re.sub(r"\b(?:19|20)\d{2}\b.*$", "", clean_seg).strip().rstrip("|-–,")
+            if sub and is_institution_line(sub):
+                return sub
     return None
 
 
-def parse_education_section(education_text: str) -> List[EducationItem]:
+def extract_grade(text: str) -> Optional[str]:
+    """Extracts GPA, CGPA, SGPA, percentage, or division value with full scale/percentage formatting."""
+    # 1. Percentage match e.g. 85%, 88.4%
+    pct_match = re.search(r"([0-9]{1,3}(?:\.[0-9]+)?)\s*%", text, re.IGNORECASE)
+    if pct_match:
+        return f"{pct_match.group(1).strip()}%"
+
+    # 2. General patterns
+    for pattern in GRADE_PATTERNS:
+        match = pattern.search(text)
+        if match:
+            # Handle patterns with optional numerator/denominator groups
+            if match.lastindex and match.lastindex >= 2 and match.group(2):
+                return f"{match.group(1).strip()}/{match.group(2).strip()}"
+            val = match.group(1).strip()
+            # If line has percentage, preserve %
+            if "%" in text and not val.endswith("%"):
+                val = f"{val}%"
+            return val
+    return None
+
+
+def _calculate_education_confidence(block: EducationBlock) -> float:
+    """Calculates deterministic confidence for an extracted education entry."""
+    score = 0.0
+    if block.degree_candidates:
+        score += 0.35
+    if block.institution_candidates:
+        score += 0.35
+    if block.date_candidates and any(d[0] or d[1] for d in block.date_candidates):
+        score += 0.15
+    if block.grade_candidates:
+        score += 0.15
+    return min(1.0, round(score, 2))
+
+
+def parse_education_blocks(education_text: str) -> List[EducationBlock]:
     """
-    Parses education text into structured EducationItem objects.
-    Preserves multiple qualifications and handles both line-based and block formats.
+    Parses education text into structured EducationBlock records using block-first segmentation.
+    Supports single-line, multi-line, coursework retention, and multi-degree splitting.
     """
     if not education_text or not education_text.strip():
         return []
 
-    raw_blocks = [b.strip() for b in re.split(r'\n{2,}|\n(?=[•\-\*]\s+)', education_text) if b.strip()]
-    if not raw_blocks:
-        raw_blocks = [education_text.strip()]
+    lines = [line.strip() for line in education_text.splitlines() if line.strip()]
+    blocks: List[EducationBlock] = []
+    current_block: Optional[EducationBlock] = None
 
-    items: List[EducationItem] = []
-
-    for block in raw_blocks:
-        lines = [line.strip().lstrip("•-* ") for line in block.splitlines() if line.strip()]
-        if not lines:
+    for line in lines:
+        # Check for coursework / minor / specialization
+        if COURSEWORK_LINE_START_RE.search(line):
+            if current_block is None:
+                current_block = EducationBlock(raw_lines=[line], coursework=[line])
+            else:
+                current_block.raw_lines.append(line)
+                current_block.coursework.append(line)
             continue
 
-        combined_text = " ".join(lines)
-        start_date, end_date = parse_date_range(combined_text)
-        grade = extract_grade(combined_text)
-        degree, field_of_study = extract_degree_and_field(combined_text)
+        deg, fld = extract_degree_and_field(line)
+        inst = is_institution_line(line)
+        inst_name = _extract_institution_from_segment(line) or (line if inst and not deg else None)
+        dates = parse_date_range(line)
+        has_dates = bool(dates[0] or dates[1])
+        grd = extract_grade(line)
 
-        # Institution resolution
-        institution = None
-        for line in lines:
-            if is_institution_line(line):
-                clean_inst = re.split(r'[,\|(]', line)[0].strip()
-                institution = clean_inst
-                break
+        # Decide whether to start a new block
+        # Start new block if:
+        # 1. No current block
+        # 2. Current block already has an institution OR degree, and this line introduces a second degree or second institution
+        starts_new = False
+        if current_block is None:
+            starts_new = True
+        else:
+            has_existing_anchor = bool(current_block.degree_candidates or current_block.institution_candidates)
+            has_existing_tail = bool(current_block.date_candidates or current_block.grade_candidates)
 
-        # Fallback institution to line that is neither degree nor date
-        if not institution:
-            for line in lines:
-                is_deg = degree and degree.lower() in line.lower()
-                is_dt = (start_date and start_date in line) or (end_date and end_date in line)
-                if not is_deg and not is_dt and len(line) > 3:
-                    institution = line
-                    break
+            # If current block already has a degree, and this line has a NEW degree
+            if deg and current_block.degree_candidates:
+                # If there's an institution, date, or separator in either, split!
+                if current_block.institution_candidates or has_existing_tail or inst or has_dates:
+                    starts_new = True
+            # If current block already has an institution, and this line has a NEW institution
+            elif inst and current_block.institution_candidates:
+                if has_existing_tail or deg or has_dates:
+                    starts_new = True
 
-        if not institution and lines:
-            institution = lines[0]
+        if starts_new:
+            if current_block and (
+                current_block.degree_candidates
+                or current_block.institution_candidates
+                or current_block.date_candidates
+            ):
+                current_block.confidence = _calculate_education_confidence(current_block)
+                blocks.append(current_block)
+            current_block = EducationBlock(raw_lines=[line])
+        else:
+            if current_block is not None:
+                current_block.raw_lines.append(line)
 
-        if institution or degree:
-            items.append(
-                EducationItem(
-                    institution=institution,
-                    degree=degree,
-                    field_of_study=field_of_study,
-                    start_date=start_date,
-                    end_date=end_date,
-                    grade_or_gpa=grade,
-                )
+        # Accumulate candidates in current block
+        if deg and current_block is not None:
+            current_block.degree_candidates.append(deg)
+        if fld and current_block is not None:
+            current_block.field_candidates.append(fld)
+        if inst_name and current_block is not None:
+            current_block.institution_candidates.append(inst_name)
+        elif inst and not current_block.institution_candidates and current_block is not None:
+            current_block.institution_candidates.append(line)
+        if has_dates and current_block is not None:
+            current_block.date_candidates.append(dates)
+        if grd and current_block is not None:
+            current_block.grade_candidates.append(grd)
+
+    if current_block and (
+        current_block.degree_candidates
+        or current_block.institution_candidates
+        or current_block.date_candidates
+    ):
+        current_block.confidence = _calculate_education_confidence(current_block)
+        blocks.append(current_block)
+
+    return blocks
+
+
+def parse_education_section(education_text: str) -> List[EducationItem]:
+    """
+    Deterministic public interface for education section parsing.
+    Conforms strictly to standard EducationItem schema while utilizing EducationBlock segmentation.
+    """
+    blocks = parse_education_blocks(education_text)
+    items: List[EducationItem] = []
+
+    for blk in blocks:
+        # Nearest degree and field
+        degree_val = blk.degree_candidates[0] if blk.degree_candidates else None
+        field_val = blk.field_candidates[0] if blk.field_candidates else None
+
+        # Clean field of study if attached to degree string
+        if degree_val and not field_val:
+            _, fld = extract_degree_and_field(degree_val)
+            if fld:
+                field_val = fld
+
+        # Nearest institution
+        inst_val = blk.institution_candidates[0] if blk.institution_candidates else None
+        if inst_val:
+            # Clean institution line of date / grade tails if any
+            inst_val = re.sub(r"\b(?:19|20)\d{2}\b.*$", "", inst_val).strip().rstrip("|-–,")
+
+        # Nearest dates
+        start_d, end_d = None, None
+        if blk.date_candidates:
+            start_d, end_d = blk.date_candidates[0]
+
+        # Nearest grade
+        grade_val = blk.grade_candidates[0] if blk.grade_candidates else None
+
+        items.append(
+            EducationItem(
+                institution=inst_val,
+                degree=degree_val,
+                field_of_study=field_val,
+                start_date=start_d,
+                end_date=end_d,
+                grade_or_gpa=grade_val,
             )
+        )
 
     return items
-
-
-def parse_education(education_text: str) -> List[EducationItem]:
-    """Backward-compatible wrapper for heuristic parser consumers."""
-    return parse_education_section(education_text)

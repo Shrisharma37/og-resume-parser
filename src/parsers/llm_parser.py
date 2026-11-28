@@ -11,7 +11,7 @@ from src.schemas import Experience, Project, ResumeOutput
 
 logger = logging.getLogger(__name__)
 
-load_dotenv(override=True)
+load_dotenv()
 
 try:
     from google import genai
@@ -31,6 +31,13 @@ class HybridAIOutput(BaseModel):
     full_name: Optional[str] = None
     location: Optional[str] = None
     phone: Optional[str] = None
+    experience: List[Experience] = Field(default_factory=list)
+    projects: List[Project] = Field(default_factory=list)
+
+
+class TargetedAIOutput(BaseModel):
+    summary: Optional[str] = None
+    location: Optional[str] = None
     experience: List[Experience] = Field(default_factory=list)
     projects: List[Project] = Field(default_factory=list)
 
@@ -81,7 +88,7 @@ Extraction Schema:
 - full_name: Candidate's full name
 - location: Candidate's location (City, State, Country)
 - phone: Candidate's phone number if and ONLY if explicitly written in the header. If no phone number is provided, return null. Do NOT extract roll numbers, dates, or other numbers as a phone number.
-- projects: list of {{ title, role, description, technologies: [] }}
+- projects: list of {{ title, role, description, technologies: [], link }}
 - experience: list of {{ company, role, experience_type, start_date, end_date, description, technologies: [] }}
 
 --- Profile Header Text ---
@@ -130,7 +137,7 @@ JSON Schema requirements:
 - profile: {{ full_name, email, phone, location, linkedin_url, github_url, portfolio_url, summary }}
 - education: list of {{ institution, degree, field_of_study, start_date, end_date, grade_or_gpa }}
 - technical_skills: {{ technologies: [] }}
-- projects: list of {{ title, role, description, technologies: [] }}
+- projects: list of {{ title, role, description, technologies: [], link }}
 - experience: list of {{ company, role, experience_type, start_date, end_date, description, technologies: [] }}
 - certifications: []
 - achievements: []
@@ -169,25 +176,31 @@ JSON Schema requirements:
 Return a valid JSON object matching this schema:
 {{
   "summary": "string or null",
+  "location": "City, State/Country or null",
   "experience": [
     {{
-      "title": "Job Title",
       "company": "Company Name",
-      "location": "City, Country or null",
-      "start_date": "YYYY or Month YYYY or null",
-      "end_date": "YYYY or Present or null",
-      "description": ["bullet point 1", "bullet point 2"]
+      "role": "Job Title",
+      "experience_type": "full_time | internship | part_time | contract | freelance | volunteer",
+      "start_date": "YYYY-MM or YYYY or null",
+      "end_date": "YYYY-MM or YYYY or Present or null",
+      "description": "Concise bullet summary string",
+      "technologies": ["tech1", "tech2"]
     }}
   ],
   "projects": [
     {{
-      "name": "Project Name",
+      "title": "Project Name",
+      "role": "Role or null",
       "description": "Project overview",
       "technologies": ["tech1", "tech2"],
       "link": "url or null"
     }}
   ]
 }}
+
+--- Header / Profile Text ---
+{targeted_payload.get('profile_text', '')}
 
 --- Experience Text ---
 {targeted_payload.get('experience_text', '')}
@@ -206,10 +219,12 @@ Only return pure JSON. Do not fabricate or invent facts not present in the text.
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
+                    response_schema=TargetedAIOutput,
                     temperature=0.1,
                 ),
             )
-            return json.loads(response.text)
+            validated = TargetedAIOutput.model_validate_json(response.text)
+            return validated.model_dump()
         except Exception as e:
             logger.error(f"Error in parse_targeted_sections: {e}")
             return {}

@@ -1,39 +1,53 @@
 """
 src/parsers/section_mapper.py
 Robust section boundary detection and text segmentation.
-Maps raw resume text into standardized canonical sections.
+Maps raw resume text into standardized canonical sections using the knowledge base lexicon
+with parent-section sub-header protection.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Optional, Pattern
+from typing import Dict, List, Optional, Pattern, Set
+
+from src.parsers.knowledge_base import load_knowledge_base
 
 CONJUNCTION = r"(?:\s+(?:and|&)\s+|\s*[/&]\s*)"
 
-# Raw pattern definitions
-_RAW_CANONICAL_SECTIONS: Dict[str, List[str]] = {
+_KB = load_knowledge_base()
+_KB_HEADERS: Dict[str, Dict[str, List[str]]] = _KB.get("section_headers", {})
+
+# Core regex patterns preserved alongside knowledge base phrases/regexes
+_BASE_CANONICAL_SECTIONS: Dict[str, List[str]] = {
+    "summary": [
+        r"summary",
+        r"(?:professional|career|executive|personal|candidate|profile)\s+summary",
+        r"(?:career|professional)\s+objective",
+        r"objective",
+        r"about\s+me",
+    ],
     "education": [
-        r"education(?:al)?(?:\s+background|\s+qualifications|\s+details|\s+credentials)?",
-        r"academic(?:s|\s+background|\s+credentials|\s+qualifications|\s+profile|\s+history)",
+        r"education(?:al)?(?:\s+background|\s+qualifications|\s+details|\s+credentials|\s+history)?",
+        r"academic(?:s|\s+background|\s+credentials|\s+qualifications|\s+profile|\s+history|\s+details)",
         r"qualifications",
         r"degrees?",
     ],
     "experience": [
-        r"(?:work|professional|career|relevant|industry)\s+experience",
+        r"(?:work|professional|career|relevant|industry|internship|research|teaching|leadership)\s+experience",
         r"work\s+history",
         r"employment(?:\s+history)?",
         r"experience",
         r"internships?",
         r"professional\s+background",
+        r"positions?\s+of\s+responsibility",
     ],
     "projects": [
-        r"(?:key|academic|personal|technical|recent|featured)?\s*projects?",
-        r"project\s+work",
+        r"(?:key|academic|personal|technical|recent|featured|major|mini|selected|open\s+source|capstone|course)\s*projects?",
+        r"project\s+(?:work|experience)",
         r"open\s+source\s+contributions?",
     ],
     "skills": [
-        r"(?:technical|core|key|professional|relevant)?\s*skills?",
+        r"(?:technical|core|key|professional|relevant|functional|domain|software|computer|it|digital)?\s*skills?",
         r"technical\s+competencies",
         r"technologies(?:\s+and\s+tools|\s*&\s*tools)?",
         rf"skills{CONJUNCTION}competencies",
@@ -49,26 +63,68 @@ _RAW_CANONICAL_SECTIONS: Dict[str, List[str]] = {
     ],
     "achievements": [
         rf"achievements?(?:{CONJUNCTION}awards)?",
-        rf"awards?(?:{CONJUNCTION}honors|{CONJUNCTION}achievements)?",
+        rf"awards?(?:{CONJUNCTION}honors?|{CONJUNCTION}honours?|{CONJUNCTION}achievements)?",
         rf"honors?(?:{CONJUNCTION}awards)?",
+        rf"honours?(?:{CONJUNCTION}awards)?",
         r"extracurricular(?:\s+activities)?",
+        r"co-curricular(?:\s+activities)?",
         r"accomplishments?",
     ],
     "publications": [
         r"publications?",
-        r"research\s+papers?",
+        r"(?:research|conference|journal)\s+papers?",
         r"conferences?(?:\s+presentations)?",
     ],
     "languages": [
-        r"languages?(?:\s+proficiency)?",
+        r"languages?(?:\s+proficiency|\s+known)?",
+    ],
+    "volunteering": [
+        r"volunteering",
+        r"volunteer(?:ing)?\s+(?:experience|work)",
+        r"(?:community|social)\s+(?:service|involvement|work)",
+        r"ngo\s+experience",
     ],
 }
 
-# Pre-compile patterns at module load time for performance
-COMPILED_SECTIONS: Dict[str, List[Pattern[str]]] = {
-    section: [re.compile(rf"^{pat}$", re.IGNORECASE) for pat in patterns]
-    for section, patterns in _RAW_CANONICAL_SECTIONS.items()
-}
+# Build combined compiled patterns anchored to full line match (^...$)
+COMPILED_SECTIONS: Dict[str, List[Pattern[str]]] = {}
+_EXACT_PHRASE_TO_SECTION: Dict[str, str] = {}
+_SUB_HEADERS_BY_PARENT: Dict[str, Set[str]] = {}
+
+# Order matters slightly when phrases overlap (achievements claims extracurriculars before volunteering)
+_SECTION_ORDER = [
+    "education",
+    "experience",
+    "projects",
+    "skills",
+    "certifications",
+    "achievements",
+    "publications",
+    "languages",
+    "summary",
+    "volunteering",
+]
+
+for sec_name in _SECTION_ORDER:
+    kb_entry = _KB_HEADERS.get(sec_name, {})
+    patterns: List[str] = list(_BASE_CANONICAL_SECTIONS.get(sec_name, []))
+    patterns.extend(kb_entry.get("regex_patterns", []))
+    COMPILED_SECTIONS[sec_name] = [
+        re.compile(rf"^(?:{pat})$", re.IGNORECASE) for pat in patterns
+    ]
+    for phrase in kb_entry.get("phrases", []):
+        norm_p = re.sub(r"\s+", " ", phrase.strip().lower())
+        if norm_p and norm_p not in _EXACT_PHRASE_TO_SECTION:
+            # Keep extracurricular activities under achievements for backward compatibility
+            if sec_name == "volunteering" and "extracurricular" in norm_p:
+                continue
+            _EXACT_PHRASE_TO_SECTION[norm_p] = sec_name
+
+    _SUB_HEADERS_BY_PARENT[sec_name] = {
+        re.sub(r"\s+", " ", sh.strip().lower())
+        for sh in kb_entry.get("sub_headers_not_breaking_parent", [])
+        if sh.strip()
+    }
 
 # Regex to strip common bullet styles, numbering, Roman numerals, and formatting symbols
 _PREFIX_STRIP_RE = re.compile(
@@ -78,26 +134,38 @@ _PREFIX_STRIP_RE = re.compile(
 _SUFFIX_STRIP_RE = re.compile(r"[:\-\|\~—–]+$")
 
 
-def _match_section_header(line: str) -> Optional[str]:
-    """
-    Checks if a stripped line functions as a section header.
-    Returns the canonical section key or None.
-    """
+def _normalize_header_candidate(line: str) -> Optional[str]:
     clean = line.strip()
-
-    # Headers are typically concise and do not terminate with sentence punctuation
     if not clean or len(clean) > 55 or clean.endswith((".", ";")):
         return None
 
-    # Iteratively remove leading markers/numbering and trailing delimiters
     normalized = _PREFIX_STRIP_RE.sub("", clean).strip()
     normalized = _SUFFIX_STRIP_RE.sub("", normalized).strip()
+    normalized = re.sub(r"\s+", " ", normalized)
+    return normalized or None
 
+
+def _match_section_header(line: str, current_section: Optional[str] = None) -> Optional[str]:
+    """
+    Checks if a stripped line functions as a section header.
+    Respects parent sub-headers so inner labels like 'Tech Stack:' or 'Languages:'
+    do not prematurely terminate the active section.
+    """
+    normalized = _normalize_header_candidate(line)
     if not normalized:
         return None
 
-    for section_name, patterns in COMPILED_SECTIONS.items():
-        for pat in patterns:
+    norm_lower = normalized.lower()
+
+    # Keep known sub-headers inside their active parent section
+    if current_section and norm_lower in _SUB_HEADERS_BY_PARENT.get(current_section, ()):
+        return None
+
+    if norm_lower in _EXACT_PHRASE_TO_SECTION:
+        return _EXACT_PHRASE_TO_SECTION[norm_lower]
+
+    for section_name in _SECTION_ORDER:
+        for pat in COMPILED_SECTIONS.get(section_name, ()):
             if pat.fullmatch(normalized):
                 return section_name
 
@@ -117,7 +185,7 @@ def split_into_sections(raw_text: str) -> Dict[str, str]:
     current_section = "profile"
 
     for line in lines:
-        header_key = _match_section_header(line)
+        header_key = _match_section_header(line, current_section=current_section)
         if header_key:
             current_section = header_key
             if current_section not in sections:
@@ -130,6 +198,12 @@ def split_into_sections(raw_text: str) -> Dict[str, str]:
         joined = "\n".join(sec_lines).strip()
         if joined:
             result[sec] = joined
+
+    # Bidirectional alias so consumers checking either 'skills' or 'technical_skills' always succeed
+    if "skills" in result and "technical_skills" not in result:
+        result["technical_skills"] = result["skills"]
+    elif "technical_skills" in result and "skills" not in result:
+        result["skills"] = result["technical_skills"]
 
     return result
 

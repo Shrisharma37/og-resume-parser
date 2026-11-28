@@ -1,13 +1,220 @@
-"""Consolidated heuristic parser routing canonical sections to domain extractors."""
+"""
+Consolidated heuristic parser routing canonical sections to domain extractors,
+plus knowledge-base-backed profile, name, location, summary, and social-URL extraction.
+"""
+
+from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from src.parsers.education_parser import parse_education_section
 from src.parsers.experience_parser import parse_experience as _parse_experience
+from src.parsers.knowledge_base import load_knowledge_base
 from src.parsers.projects_parser import parse_projects as _parse_projects
 from src.parsers.skills_parser import extract_skills
 from src.schemas import EducationItem, Experience, Profile, Project
+
+_KB = load_knowledge_base()
+_PROFILE_KB = _KB.get("profile_rules", {})
+_LOC_KB = _PROFILE_KB.get("location_patterns", {})
+_SOCIAL_KB = _PROFILE_KB.get("social_and_portfolio_rules", {})
+
+PHONE_PATTERNS = [
+    re.compile(r"(?:\+\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b"),
+    re.compile(r"(?:\+?91[-.\s]?)?[6-9]\d{4}[-.\s]?\d{5}\b"),
+    re.compile(r"\b[6-9]\d{9}\b"),
+    re.compile(r"\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b"),
+]
+
+YEAR_RANGE_RE = re.compile(r"\b(?:19|20)\d{2}\s*[-–—/]\s*(?:19|20|\d{2})\d{2}\b")
+GRADE_CONTEXT_WORDS = (
+    "cgpa", "gpa", "batch", "score", "%", "class xii", "class x", "grade", "percentage"
+)
+HEADER_TITLE_WORDS = tuple(_PROFILE_KB.get("non_name_lines_keywords", [
+    "resume", "curriculum vitae", "cv", "bio-data", "profile", "portfolio"
+]))
+_NON_NAME_SET = {w.lower() for w in HEADER_TITLE_WORDS}
+
+_LOC_REGEXES = [re.compile(pat) for pat in _LOC_KB.get("regexes", [])]
+_US_STATE_CODES = set(_LOC_KB.get("us_state_codes", []))
+_GLOBAL_PLACE_SET = {p.lower() for p in _LOC_KB.get("global_place_indicators", [])}
+_LOC_NEGATIVE_CONTEXTS = tuple(w.lower() for w in _LOC_KB.get("negative_contexts", []))
+
+_EXCLUDED_URL_RES = [
+    re.compile(pat, re.IGNORECASE) for pat in _SOCIAL_KB.get("excluded_url_patterns", [])
+]
+_BARE_HANDLE_RULES = [
+    (re.compile(rule["pattern"]), rule["output"])
+    for rule in _SOCIAL_KB.get("bare_handle_normalizers", [])
+]
+
+
+def _clean_url(url: Optional[str]) -> Optional[str]:
+    """Strips trailing punctuation commonly attached to URLs in plain text."""
+    if not url:
+        return None
+    return re.sub(r"[.,;:!?)>\"'\s]+$", "", url.strip())
+
+
+def _is_excluded_url(url: str) -> bool:
+    return any(pat.search(url) for pat in _EXCLUDED_URL_RES)
+
+
+def _extract_phone(text: str) -> Optional[str]:
+    """
+    Extracts a valid telephone number while strictly rejecting date ranges
+    (e.g., '2022 - 2026') and academic grades/batches (e.g., '2019-2023 (8.2/10)').
+    """
+    if not text:
+        return None
+
+    for line in text.splitlines():
+        line_clean = line.strip()
+        if not line_clean:
+            continue
+
+        lower = line_clean.lower()
+        has_year_range = bool(YEAR_RANGE_RE.search(line_clean))
+        has_academic_words = any(k in lower for k in GRADE_CONTEXT_WORDS) or any(
+            d in lower for d in ("b.tech", "m.tech", "degree", "education", "school", "college")
+        )
+        if has_year_range and has_academic_words:
+            continue
+
+        for pat in PHONE_PATTERNS:
+            match = pat.search(line_clean)
+            if match:
+                candidate = match.group(0).strip()
+                digits = re.sub(r"\D", "", candidate)
+                if 10 <= len(digits) <= 15:
+                    return candidate
+    return None
+
+
+def _is_non_name_line(line: str) -> bool:
+    lower = line.lower().strip()
+    if lower in _NON_NAME_SET:
+        return True
+    # Reject headline phrases like "Senior Software Engineer | Python" or "Open to Work"
+    parts = [p.strip().lower() for p in re.split(r"[|,•/]", line) if p.strip()]
+    if parts and all(p in _NON_NAME_SET for p in parts):
+        return True
+    for kw in ("curriculum vitae", "open to work", "seeking ", "email:", "phone:", "location:", "address:"):
+        if kw in lower:
+            return True
+    return False
+
+
+def _extract_name(header: str) -> Optional[str]:
+    """Extracts candidate name by avoiding generic header titles, role headlines, and contact lines."""
+    lines = [line.strip() for line in header.splitlines() if line.strip()]
+    for line in lines:
+        lower = line.lower()
+        if _is_non_name_line(line):
+            continue
+        if "@" in line or "http" in lower or "www." in lower or "linkedin" in lower or "github" in lower:
+            continue
+        if len(line) < 2 or len(line) > 50:
+            continue
+        if len(re.findall(r"\d", line)) > 2:
+            continue
+        if len(line.split()) > 5:
+            continue
+        return line
+    return lines[0] if lines else None
+
+
+def _extract_location(header: str) -> Optional[str]:
+    """Extracts candidate location from top contact lines while rejecting school/company lines."""
+    if not header:
+        return None
+
+    top_lines = [ln.strip() for ln in header.splitlines() if ln.strip()][:12]
+    for line in top_lines:
+        lower = line.lower()
+        if any(neg in lower for neg in _LOC_NEGATIVE_CONTEXTS):
+            continue
+
+        # Check explicit Location: / Based in: label and structured City, State/Country regexes
+        for pat in _LOC_REGEXES:
+            m = pat.search(line)
+            if m:
+                val = m.group(0) if pat.pattern.startswith("(?i)\\b(remote") else (
+                    m.group(0) if m.lastindex and m.lastindex >= 2 else m.group(1)
+                )
+                val = re.sub(r"^(?:location|based\s+in|located\s+in|address)\s*[:\-]\s*", "", val, flags=re.I)
+                val = val.strip(" ,|•")
+                if val and "@" not in val and "http" not in val.lower():
+                    return val
+
+        # Check segments separated by pipes or bullets (e.g. "john@x.com | Bhopal, India | +91...")
+        for seg in re.split(r"[|•·]", line):
+            seg_clean = seg.strip()
+            if not seg_clean or "@" in seg_clean or "http" in seg_clean.lower():
+                continue
+            if re.search(r"\d{5,}", seg_clean):
+                continue
+            seg_lower = seg_clean.lower()
+            # City, ST (US) or City, Known Place
+            if re.match(r"^[A-Z][A-Za-z .'-]+,\s*[A-Z]{2}$", seg_clean):
+                state = seg_clean.split(",")[-1].strip()
+                if state in _US_STATE_CODES:
+                    return seg_clean
+            if "," in seg_clean and any(place in seg_lower for place in _GLOBAL_PLACE_SET):
+                return seg_clean
+            if seg_lower in _GLOBAL_PLACE_SET:
+                return seg_clean
+
+    return None
+
+
+def _classify_urls(raw_text: str) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+    """Extracts and classifies LinkedIn, GitHub, and personal portfolio URLs cleanly."""
+    if not raw_text:
+        return None, None, None
+
+    all_urls = [_clean_url(u) for u in re.findall(r"https?://[^\s,;)\]>\"']+", raw_text, re.I)]
+    valid_urls = [u for u in all_urls if u and not _is_excluded_url(u)]
+
+    linkedin_url: Optional[str] = None
+    github_url: Optional[str] = None
+    portfolio_url: Optional[str] = None
+
+    for u in valid_urls:
+        low = u.lower()
+        if "linkedin.com/" in low and not linkedin_url:
+            linkedin_url = u
+        elif "github.com/" in low and not github_url:
+            github_url = u
+        elif "linkedin.com" not in low and "github.com" not in low and not portfolio_url:
+            portfolio_url = u
+
+    # Normalize bare handles e.g. "LinkedIn: john-doe" if full URL wasn't present
+    if not linkedin_url or not github_url:
+        for pat, template in _BARE_HANDLE_RULES:
+            m = pat.search(raw_text)
+            if m:
+                handle = m.group(1).strip().strip("/")
+                if "linkedin" in template and not linkedin_url:
+                    linkedin_url = template.format(handle=handle)
+                elif "github" in template and not github_url:
+                    github_url = template.format(handle=handle)
+
+    return linkedin_url, github_url, portfolio_url
+
+
+def clean_summary_text(summary_text: Optional[str]) -> Optional[str]:
+    """Cleans a segmented summary/objective section into a concise bio string."""
+    if not summary_text or not summary_text.strip():
+        return None
+    lines = []
+    for ln in summary_text.splitlines():
+        clean = re.sub(r"^([•\-\*▪\u2022\u2013\u2014]|\(cid:\d+\))\s*", "", ln).strip()
+        if clean and not re.fullmatch(r"https?://\S+", clean, re.I):
+            lines.append(clean)
+    joined = " ".join(lines).strip()
+    return joined if len(joined) >= 15 else None
 
 
 def extract_education(text: str) -> List[EducationItem]:
@@ -18,22 +225,21 @@ def extract_education(text: str) -> List[EducationItem]:
 def extract_profile(raw_text: str, header_text: Optional[str] = None) -> Profile:
     """Best-effort profile extraction from top-of-resume text."""
     header = (header_text or raw_text or "").strip()
-    lines = [line.strip() for line in header.splitlines() if line.strip()]
-    full_name = lines[0] if lines else None
+    full_name = _extract_name(header)
+    location = _extract_location(header)
 
     email_match = re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", raw_text or "")
-    phone_match = re.search(r"(?:\+?\d[\d\s().-]{7,}\d)", raw_text or "")
-    linkedin_match = re.search(r"https?://(?:www\.)?linkedin\.com/in/[^\s]+", raw_text or "", re.I)
-    github_match = re.search(r"https?://(?:www\.)?github\.com/[^\s]+", raw_text or "", re.I)
-    portfolio_match = re.search(r"https?://[^\s]+", raw_text or "", re.I)
+    phone = _extract_phone(raw_text or "")
+    linkedin_url, github_url, portfolio_url = _classify_urls(raw_text or "")
 
     return Profile(
         full_name=full_name,
         email=email_match.group(0) if email_match else None,
-        phone=phone_match.group(0).strip() if phone_match else None,
-        linkedin_url=linkedin_match.group(0) if linkedin_match else None,
-        github_url=github_match.group(0) if github_match else None,
-        portfolio_url=portfolio_match.group(0) if portfolio_match and not (linkedin_match or github_match) else None,
+        phone=phone,
+        location=location,
+        linkedin_url=linkedin_url,
+        github_url=github_url,
+        portfolio_url=portfolio_url,
     )
 
 
@@ -49,19 +255,22 @@ def extract_list_items(text: str) -> List[str]:
     return items
 
 
-def extract_experience_fallback(text: str) -> List[Experience]:
+def extract_experience_fallback(
+    text: str, section_hint: Optional[str] = None
+) -> List[Experience]:
     """Fallback experience extraction using the deterministic experience parser."""
-    records = _parse_experience(text or "")
+    records = _parse_experience(text or "", section_hint=section_hint)
     parsed: List[Experience] = []
     for rec in records:
         parsed.append(
             Experience(
-                company=rec.company or "Unknown Company",
+                company=rec.company,
                 role=rec.title,
-                experience_type="full_time",
+                experience_type=rec.experience_type or "full_time",
                 start_date=rec.start_date,
                 end_date=rec.end_date,
                 description="\n".join(rec.highlights) if rec.highlights else None,
+                technologies=rec.technologies or [],
             )
         )
     return parsed
@@ -77,9 +286,9 @@ def extract_projects_fallback(text: str) -> List[Project]:
             desc = "\n".join(rec.highlights)
         parsed.append(
             Project(
-                title=rec.name or "Untitled Project",
-                name=rec.name,
-                role=None,
+                title=rec.name or rec.title,
+                name=rec.name or rec.title,
+                role=rec.role,
                 description=desc,
                 technologies=rec.technologies or [],
                 link=rec.link,

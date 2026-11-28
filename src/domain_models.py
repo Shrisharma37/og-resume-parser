@@ -198,3 +198,20 @@ class CanonicalResume(BaseModel):
     certifications: list[str] = Field(default_factory=list)
     achievements: list[str] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class Candidate(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    candidate_id: str
+    primary_profile: Profile = Field(default_factory=lambda: Profile(contact=Contact()))
+    aggregated_skills: list[str] = Field(default_factory=list)
+    education_history: list[Education] = Field(default_factory=list)
+    experience_history: list[Experience] = Field(default_factory=list)
+    project_history: list[Project] = Field(default_factory=list)
+    resume_ids: list[str] = Field(default_factory=list)
+    latest_resume_id: str | None = None
+    file_hashes: list[str] = Field(default_factory=list)
+    created_at: str
+    updated_at: str
+

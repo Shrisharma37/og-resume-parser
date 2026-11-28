@@ -148,7 +148,7 @@ with nav_tab1:
                     # Auto-upload if enabled and MongoDB connected
                     if auto_upload and mongo_connected:
                         with st.spinner("Uploading to MongoDB..."):
-                            upload_info = st.session_state.mongo_client.upload_resume(result)
+                            upload_info = st.session_state.mongo_client.upload_resume(result, sync_candidate=True)
                             st.session_state["last_upload"] = upload_info
                             st.toast(f"Saved to MongoDB ({upload_info['action']})", icon="✅")
 
@@ -157,8 +157,9 @@ with nav_tab1:
 
         if "last_upload" in st.session_state and st.session_state.get("last_upload"):
             up = st.session_state["last_upload"]
+            cand_msg = f" | Candidate ID: `{up['candidate_id']}`" if up.get("candidate_id") else ""
             st.success(
-                f"✅ **MongoDB Stored**: Document ID `{up['document_id']}` ({up['action']}) "
+                f"✅ **MongoDB Stored**: Document ID `{up['document_id']}` ({up['action']}){cand_msg} "
                 f"in `{st.session_state.mongo_client.db_name}.{st.session_state.mongo_client.collection_name}`"
             )
 
@@ -170,7 +171,7 @@ with nav_tab1:
                 if mongo_connected:
                     if st.button("💾 Upload / Update in MongoDB", use_container_width=True):
                         try:
-                            upload_info = st.session_state.mongo_client.upload_resume(data)
+                            upload_info = st.session_state.mongo_client.upload_resume(data, sync_candidate=True)
                             st.session_state["last_upload"] = upload_info
                             st.success(f"Uploaded successfully! ID: `{upload_info['document_id']}` ({upload_info['action']})")
                         except Exception as exc:

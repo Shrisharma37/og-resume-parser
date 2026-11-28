@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_DB_NAME = "resume_parser_db"
 DEFAULT_COLLECTION_NAME = "resumes"
+DEFAULT_CANDIDATES_COLLECTION_NAME = "candidates"
 
 
 def _ensure_schema_version(doc: Dict[str, Any]) -> Dict[str, Any]:
@@ -49,11 +50,15 @@ class MongoDBClient:
         uri: Optional[str] = None,
         db_name: Optional[str] = None,
         collection_name: Optional[str] = None,
+        candidates_collection_name: Optional[str] = None,
     ) -> None:
         self.uri = uri or os.getenv("MONGODB_URI", "")
         self.db_name = db_name or os.getenv("MONGODB_DB_NAME", DEFAULT_DB_NAME)
         self.collection_name = collection_name or os.getenv(
             "MONGODB_COLLECTION_NAME", DEFAULT_COLLECTION_NAME
+        )
+        self.candidates_collection_name = candidates_collection_name or os.getenv(
+            "MONGODB_CANDIDATES_COLLECTION", DEFAULT_CANDIDATES_COLLECTION_NAME
         )
         self._client: Optional[MongoClient] = None
 
@@ -78,6 +83,10 @@ class MongoDBClient:
     def collection(self) -> Collection:
         return self.db[self.collection_name]
 
+    @property
+    def candidates_collection(self) -> Collection:
+        return self.db[self.candidates_collection_name]
+
     def ping(self) -> bool:
         """Check if connection to MongoDB is alive and responsive."""
         if not self.uri:
@@ -89,8 +98,8 @@ class MongoDBClient:
             logger.warning("MongoDB ping failed: %s", type(err).__name__)
             return False
 
-    def ensure_indexes(self) -> None:
-        """Ensure useful search and uniqueness indexes on the collection."""
+    def ensure_indexes(self, include_candidates: bool = False) -> None:
+        """Ensure useful search and uniqueness indexes on the resumes collection."""
         try:
             self.collection.create_index("metadata.file_hash")
             self.collection.create_index("profile.email")
@@ -98,10 +107,26 @@ class MongoDBClient:
         except PyMongoError as err:
             logger.warning("Failed to create indexes: %s", type(err).__name__)
 
+        if include_candidates:
+            self.ensure_candidate_indexes()
+
+    def ensure_candidate_indexes(self) -> None:
+        """Ensure useful search and uniqueness indexes on the candidates collection."""
+        try:
+            self.candidates_collection.create_index("candidate_id", unique=True)
+            self.candidates_collection.create_index("primary_profile.contact.email")
+            self.candidates_collection.create_index("aggregated_skills")
+            self.candidates_collection.create_index("file_hashes")
+            self.candidates_collection.create_index("resume_ids")
+            self.candidates_collection.create_index("updated_at")
+        except PyMongoError as err:
+            logger.warning("Failed to create candidate indexes: %s", type(err).__name__)
+
     def upload_resume(
         self,
         resume_data: Union[ResumeOutput, Dict[str, Any]],
         upsert_by_hash: bool = True,
+        sync_candidate: bool = False,
     ) -> Dict[str, Any]:
         """
         Validates the resume data against the ResumeOutput Pydantic schema and
@@ -110,9 +135,10 @@ class MongoDBClient:
         Args:
             resume_data: Either a ResumeOutput Pydantic instance or a dictionary conforming to it.
             upsert_by_hash: If True, documents with matching metadata.file_hash will be updated.
+            sync_candidate: If True, creates or updates candidate entity in candidates collection.
 
         Returns:
-            Dict containing upload status, document ID, action taken, and metadata.
+            Dict containing upload status, document ID, action taken, candidate_id, and metadata.
         """
         # Step 1: Validate against ResumeOutput schema
         if isinstance(resume_data, ResumeOutput):
@@ -152,9 +178,19 @@ class MongoDBClient:
             doc_id = str(insert_res.inserted_id)
             action = "inserted"
 
+        # Step 3: Synchronize Candidate Record if requested
+        candidate_id: Optional[str] = None
+        if sync_candidate and doc_id:
+            try:
+                cand_info = self.upsert_candidate_from_resume(doc, doc_id)
+                candidate_id = cand_info.get("candidate_id")
+            except Exception as exc:
+                logger.warning("Failed to sync candidate for resume %s: %s", doc_id, exc)
+
         return {
             "success": True,
             "document_id": doc_id,
+            "candidate_id": candidate_id,
             "action": action,
             "file_name": doc.get("metadata", {}).get("file_name", ""),
             "file_hash": file_hash,
@@ -261,6 +297,123 @@ class MongoDBClient:
         res = self.collection.delete_one({"metadata.file_hash": file_hash})
         return res.deleted_count > 0
 
+    def get_candidate(self, candidate_id: str) -> Optional[Dict[str, Any]]:
+        """Fetch a candidate record by its deterministic candidate_id."""
+        try:
+            doc = self.candidates_collection.find_one({"candidate_id": candidate_id})
+            if doc:
+                doc["_id"] = str(doc["_id"])
+            return doc
+        except Exception as err:
+            logger.error("Error retrieving candidate %s: %s", candidate_id, type(err).__name__)
+            return None
+
+    def get_candidate_by_email(self, email: str) -> Optional[Dict[str, Any]]:
+        """Fetch candidate by primary profile email (case-insensitive)."""
+        if not email or not isinstance(email, str):
+            return None
+        norm_email = email.strip().lower()
+        try:
+            doc = self.candidates_collection.find_one({
+                "$or": [
+                    {"primary_profile.contact.email": norm_email},
+                    {"primary_profile.email": norm_email},
+                ]
+            })
+            if doc:
+                doc["_id"] = str(doc["_id"])
+            return doc
+        except Exception as err:
+            logger.error("Error retrieving candidate by email: %s", type(err).__name__)
+            return None
+
+    def get_candidate_by_resume_id(self, resume_id: str) -> Optional[Dict[str, Any]]:
+        """Fetch candidate associated with a given resume document ID."""
+        if not resume_id:
+            return None
+        try:
+            doc = self.candidates_collection.find_one({"resume_ids": str(resume_id)})
+            if doc:
+                doc["_id"] = str(doc["_id"])
+            return doc
+        except Exception as err:
+            logger.error("Error retrieving candidate by resume ID: %s", type(err).__name__)
+            return None
+
+    def upsert_candidate_from_resume(
+        self,
+        resume_data: Union[ResumeOutput, Dict[str, Any]],
+        resume_id: str,
+    ) -> Dict[str, Any]:
+        """
+        Deterministically resolves candidate identity from resume data,
+        merges with any existing candidate document in MongoDB, and upserts
+        to the candidates collection.
+        """
+        from src.candidate_resolver import (
+            build_candidate_from_resume,
+            generate_candidate_id,
+            merge_resume_into_candidate,
+        )
+
+        cand_id = generate_candidate_id(resume_data)
+        existing = self.candidates_collection.find_one({"candidate_id": cand_id})
+
+        if existing:
+            updated_cand = merge_resume_into_candidate(existing, resume_data, resume_id)
+        else:
+            # Also check if an existing candidate shares the same email
+            email = None
+            if isinstance(resume_data, dict):
+                email = resume_data.get("profile", {}).get("email")
+                if not email and isinstance(resume_data.get("profile", {}).get("contact"), dict):
+                    email = resume_data["profile"]["contact"].get("email")
+            elif hasattr(resume_data, "profile"):
+                email = getattr(resume_data.profile, "email", None)
+                if not email and hasattr(resume_data.profile, "contact"):
+                    email = getattr(resume_data.profile.contact, "email", None)
+
+            existing_by_email = self.get_candidate_by_email(str(email)) if email else None
+            if existing_by_email:
+                updated_cand = merge_resume_into_candidate(existing_by_email, resume_data, resume_id)
+                cand_id = updated_cand.candidate_id
+            else:
+                updated_cand = build_candidate_from_resume(resume_data, resume_id)
+
+        cand_doc = json.loads(updated_cand.model_dump_json())
+
+        res = self.candidates_collection.update_one(
+            {"candidate_id": cand_id},
+            {"$set": cand_doc},
+            upsert=True,
+        )
+
+        action = "inserted" if getattr(res, "upserted_id", None) else "updated"
+        return {
+            "candidate_id": cand_id,
+            "action": action,
+            "resume_ids": cand_doc.get("resume_ids", []),
+            "aggregated_skills_count": len(cand_doc.get("aggregated_skills", [])),
+        }
+
+    def list_candidates(self, limit: int = 50) -> List[Dict[str, Any]]:
+        """Retrieve recent candidates from the collection."""
+        cursor = self.candidates_collection.find().sort("updated_at", -1).limit(limit)
+        results = []
+        for doc in cursor:
+            doc["_id"] = str(doc["_id"])
+            results.append(doc)
+        return results
+
+    def count_candidates(self) -> int:
+        """Count total candidates stored in the collection."""
+        return self.candidates_collection.count_documents({})
+
+    def delete_candidate(self, candidate_id: str) -> bool:
+        """Delete a candidate record by its candidate_id."""
+        res = self.candidates_collection.delete_one({"candidate_id": candidate_id})
+        return res.deleted_count > 0
+
     def close(self) -> None:
         """Close MongoDB connection pool."""
         if self._client:
@@ -282,10 +435,15 @@ def get_mongodb_client() -> MongoDBClient:
 def upload_resume_data(
     resume_data: Union[ResumeOutput, Dict[str, Any]],
     upsert_by_hash: bool = True,
+    sync_candidate: bool = False,
 ) -> Dict[str, Any]:
     """Helper function to upload or update a resume in MongoDB directly."""
     client = get_mongodb_client()
-    return client.upload_resume(resume_data, upsert_by_hash=upsert_by_hash)
+    return client.upload_resume(
+        resume_data,
+        upsert_by_hash=upsert_by_hash,
+        sync_candidate=sync_candidate,
+    )
 
 
 if __name__ == "__main__":
@@ -293,10 +451,11 @@ if __name__ == "__main__":
 
     load_dotenv()
 
-    parser = argparse.ArgumentParser(description="MongoDB Resume Manager CLI")
+    parser = argparse.ArgumentParser(description="MongoDB Resume & Candidate Manager CLI")
     parser.add_argument("--status", action="store_true", help="Check MongoDB connection status")
     parser.add_argument("--list", action="store_true", help="List stored resumes")
-    parser.add_argument("--count", action="store_true", help="Count total resumes in database")
+    parser.add_argument("--list-candidates", action="store_true", help="List stored candidates")
+    parser.add_argument("--count", action="store_true", help="Count total resumes and candidates in database")
     parser.add_argument("--file", type=str, help="Upload a parsed JSON resume file into MongoDB")
 
     args = parser.parse_args()
@@ -308,11 +467,12 @@ if __name__ == "__main__":
         print(f"MongoDB Ping: {'Connected (OK)' if is_ok else 'Failed'}")
         if is_ok:
             print(f"Database: {client.db_name}")
-            print(f"Collection: {client.collection_name}")
-            print(f"Total Resumes: {client.count_resumes()}")
+            print(f"Resumes Collection: {client.collection_name} ({client.count_resumes()} resumes)")
+            print(f"Candidates Collection: {client.candidates_collection_name} ({client.count_candidates()} candidates)")
 
     if args.count:
         print(f"Total resumes: {client.count_resumes()}")
+        print(f"Total candidates: {client.count_candidates()}")
 
     if args.list:
         resumes = client.list_resumes(limit=10)
@@ -324,8 +484,23 @@ if __name__ == "__main__":
             s_ver = r.get("metadata", {}).get("schema_version", "1.0")
             print(f"  {idx}. ID: {r['_id']} | Name: {name} | Email: {email} | File: {fname} | Schema: {s_ver}")
 
+    if args.list_candidates:
+        candidates = client.list_candidates(limit=10)
+        print(f"\nFound {len(candidates)} recent candidate(s):")
+        for idx, c in enumerate(candidates, 1):
+            cid = c.get("candidate_id")
+            name = c.get("primary_profile", {}).get("full_name") or "Unnamed"
+            email = (
+                c.get("primary_profile", {}).get("contact", {}).get("email")
+                or c.get("primary_profile", {}).get("email")
+                or "No email"
+            )
+            skills = ", ".join(c.get("aggregated_skills", [])[:5])
+            r_count = len(c.get("resume_ids", []))
+            print(f"  {idx}. CID: {cid} | Name: {name} | Email: {email} | Resumes: {r_count} | Skills: {skills}")
+
     if args.file:
         with open(args.file, "r", encoding="utf-8") as f:
             data = json.load(f)
-        result = client.upload_resume(data)
+        result = client.upload_resume(data, sync_candidate=True)
         print(f"Uploaded successfully: {result}")

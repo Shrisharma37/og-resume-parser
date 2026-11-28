@@ -210,7 +210,7 @@ def extract_skills_with_evidence(
 
         clean_line = sanitized_lines[line_idx] if line_idx < len(sanitized_lines) else ""
         line_has_prefix = bool(TECH_PREFIX_RE.search(line))
-        line_is_prose = len(line.split()) > 10 and not any(d in line for d in (",", "|", "•", "·", ";"))
+        line_is_prose = line.count(" ") > 10 and not any(d in line for d in (",", "|", "•", "·", ";"))
 
         # Capture aspirational / learning skills into low-confidence candidate pool
         if has_negative_global:

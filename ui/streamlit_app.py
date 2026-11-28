@@ -204,6 +204,23 @@ with nav_tab1:
                 if profile.get("summary"):
                     st.info(f"**Summary:** {profile.get('summary')}")
 
+                st.markdown("#### 🎓 Education")
+                education = data.get("education", [])
+                if education:
+                    for edu in education:
+                        deg = edu.get("degree") or "Degree"
+                        inst = edu.get("institution") or "Institution"
+                        with st.expander(f"**{deg}** — {inst}"):
+                            dates = f"{edu.get('start_date') or ''} - {edu.get('end_date') or ''}".strip(" -")
+                            if dates:
+                                st.caption(f"Dates: {dates}")
+                            if edu.get("grade_or_gpa"):
+                                st.write(f"**Grade / GPA:** `{edu.get('grade_or_gpa')}`")
+                            if edu.get("field_of_study"):
+                                st.write(f"**Field of Study:** {edu.get('field_of_study')}")
+                else:
+                    st.caption("No education records detected.")
+
                 st.markdown("#### 🛠️ Technical Skills")
                 skills = data.get("technical_skills", {}).get("technologies", [])
                 if skills:

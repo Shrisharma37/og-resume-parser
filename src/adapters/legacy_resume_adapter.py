@@ -268,21 +268,23 @@ class LegacyResumeAdapter:
                     end_date=exp.end_date,
                     description=exp.description,
                     technologies=list(exp.technologies or []),
-                    confidence=1.0,
+                    confidence=1.0 if (exp.company and exp.role) else 0.4,
                 )
             )
 
         # 5. Projects Mapping (item-level technologies preserved)
         project_list: List[Project] = []
         for proj in legacy_model.projects:
+            p_title = proj.title or proj.name
+            p_conf = 1.0 if (p_title and p_title.lower() not in ("untitled project", "untitled")) else 0.3
             project_list.append(
                 Project(
-                    title=proj.title or proj.name,
+                    title=p_title,
                     role=proj.role,
                     description=proj.description,
                     technologies=list(proj.technologies or []),
                     link=proj.link,  # type: ignore[arg-type]
-                    confidence=1.0,
+                    confidence=p_conf,
                 )
             )
 
@@ -390,6 +392,8 @@ class LegacyResumeAdapter:
             ),
             ai_used=meta_dict.get("ai_used", False),
             confidence=meta_dict.get("confidence"),
+            unresolved_blocks=meta_dict.get("unresolved_blocks"),
+            ai_repairs=meta_dict.get("ai_repairs", []),
             is_scanned_pdf=meta_dict.get("is_scanned_pdf", False),
         )
 

@@ -7,6 +7,7 @@ quality-based AI fallback triggers, field-level merging, and telemetry.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import time
@@ -94,20 +95,41 @@ class ResumeParserOrchestrator:
     ) -> Dict[str, Any]:
         """
         Routes extraction based on file extension.
+        Supports .pdf, .docx, and raw text / .txt documents.
         Explicitly rejects legacy binary .doc files.
         """
         ext = os.path.splitext(filename)[1].lower()
 
-        if isinstance(file_path_or_bytes, (str, Path)):
-            with open(file_path_or_bytes, "rb") as f:
-                data_bytes = f.read()
-        else:
+        if isinstance(file_path_or_bytes, bytes):
             data_bytes = file_path_or_bytes
+        elif isinstance(file_path_or_bytes, (str, Path)):
+            try:
+                if "\n" not in str(file_path_or_bytes) and os.path.exists(file_path_or_bytes):
+                    with open(file_path_or_bytes, "rb") as f:
+                        data_bytes = f.read()
+                else:
+                    data_bytes = str(file_path_or_bytes).encode("utf-8")
+            except Exception:
+                data_bytes = str(file_path_or_bytes).encode("utf-8")
+        else:
+            data_bytes = bytes(file_path_or_bytes)
 
         if ext == ".pdf":
             return extract_pdf_data(data_bytes, filename)
         elif ext == ".docx":
             return extract_docx_data(data_bytes, filename)
+        elif ext in (".txt", ".text") or not ext:
+            text_content = data_bytes.decode("utf-8", errors="replace")
+            return {
+                "text": text_content,
+                "is_scanned": len(text_content.strip()) < 50,
+                "file_hash": hashlib.sha256(data_bytes).hexdigest(),
+                "file_size": len(data_bytes),
+                "file_name": filename,
+                "page_count": 1,
+                "scanned_pages": [],
+                "ocr_applied": False,
+            }
         elif ext == ".doc":
             raise ValueError(
                 "Legacy .doc binary format is not supported directly. "
@@ -383,6 +405,7 @@ class ResumeParserOrchestrator:
             unresolved_blocks=unresolved_blocks,
             ai_repairs=[],
             is_scanned_pdf=extracted.get("is_scanned", False),
+            scanned_pages=extracted.get("scanned_pages", []),
         )
 
         output = ResumeOutput(

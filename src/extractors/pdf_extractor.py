@@ -119,32 +119,82 @@ def _extract_two_column_page_text(page: Any) -> Optional[str]:
     return "\n".join(line for line in chunks if line)
 
 
+def _extract_page_text_and_status(page: Any, page_num: int) -> Tuple[str, bool, bool]:
+    """
+    Extracts text for an individual PDF page with two-column layout awareness
+    and selective OCR fallback when the page is scanned or low-density.
+    Returns: (extracted_text, is_scanned, ocr_applied)
+    """
+    two_col_text = _extract_two_column_page_text(page)
+    page_text = two_col_text if two_col_text else page.get_text("text", sort=True).strip()
+    if page_text:
+        page_text = re.sub(r"\(cid:\d+\)", "•", page_text)
+
+    # Detect if this specific page is scanned / raster
+    images = []
+    try:
+        images = page.get_images()
+    except Exception:
+        pass
+
+    is_low_density = len(page_text.strip()) < 50
+    has_images = len(images) > 0
+    is_scanned = (is_low_density and has_images) or (len(page_text.strip()) < 15)
+
+    ocr_applied = False
+    if is_scanned:
+        # Attempt selective per-page OCR if PyMuPDF OCR / Tesseract is available
+        try:
+            tp = page.get_textpage_ocr(dpi=150, full=True)
+            ocr_text = page.get_text(textpage=tp).strip()
+            if ocr_text and len(ocr_text) > len(page_text.strip()):
+                page_text = re.sub(r"\(cid:\d+\)", "•", ocr_text)
+                ocr_applied = True
+                is_scanned = False  # Successfully recovered via OCR
+        except Exception as ocr_err:
+            logger.debug("Selective OCR not available on page %d: %s", page_num, ocr_err)
+
+    return page_text, is_scanned, ocr_applied
+
+
 def _extract_with_pymupdf(file_bytes: bytes) -> Dict[str, Any]:
     """
     Extracts text using PyMuPDF's layout/column-aware reconstruction,
-    along with embedded hyperlinks.
+    along with per-page selective OCR fallback and embedded hyperlinks.
     """
     extracted_pages: List[str] = []
     hyperlinks: Set[str] = set()
+    scanned_pages: List[int] = []
+    ocr_applied_pages: List[int] = []
 
     with fitz.open(stream=file_bytes, filetype="pdf") as doc:
         page_count = len(doc)
-        for page in doc:
+        for page_num, page in enumerate(doc):
             for link in page.get_links():
                 uri = link.get("uri")
                 if uri and uri.startswith(("http://", "https://", "mailto:")):
                     hyperlinks.add(uri.strip())
 
-            two_col_text = _extract_two_column_page_text(page)
-            page_text = two_col_text if two_col_text else page.get_text("text", sort=True).strip()
+            page_text, is_scanned, ocr_applied = _extract_page_text_and_status(page, page_num)
+            if is_scanned:
+                scanned_pages.append(page_num)
+            if ocr_applied:
+                ocr_applied_pages.append(page_num)
+
             if page_text:
-                page_text = re.sub(r"\(cid:\d+\)", "•", page_text)
                 extracted_pages.append(page_text)
 
+    full_text = "\n\n".join(extracted_pages)
+    is_doc_scanned = len(scanned_pages) == page_count if page_count > 0 else (len(full_text.strip()) < 50)
+
     return {
-        "text": "\n\n".join(extracted_pages),
+        "text": full_text,
         "page_count": page_count,
         "hyperlinks": hyperlinks,
+        "scanned_pages": scanned_pages,
+        "ocr_applied": len(ocr_applied_pages) > 0,
+        "ocr_applied_pages": ocr_applied_pages,
+        "is_scanned": is_doc_scanned,
     }
 
 
@@ -215,7 +265,7 @@ def extract_pdf_data(file_bytes: bytes, filename: str) -> Dict[str, Any]:
             hyperlinks.update(fallback_result["hyperlinks"])
             result["page_count"] = fallback_result.get("page_count", result.get("page_count", 0))
 
-    is_scanned = len(raw_text.strip()) < 50
+    is_scanned = result.get("is_scanned") if "is_scanned" in result else (len(raw_text.strip()) < 50)
 
     if hyperlinks:
         raw_text += "\n\nEmbedded Links:\n" + "\n".join(sorted(hyperlinks))
@@ -227,6 +277,8 @@ def extract_pdf_data(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         "file_size": file_size,
         "file_name": filename,
         "page_count": result.get("page_count", 1),
+        "scanned_pages": result.get("scanned_pages", []),
+        "ocr_applied": result.get("ocr_applied", False),
     }
 
 

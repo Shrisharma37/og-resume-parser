@@ -117,6 +117,7 @@ class Metadata(BaseModel):
     unresolved_blocks: Optional[Dict[str, Any]] = None
     ai_repairs: List[Dict[str, Any]] = Field(default_factory=list)
     is_scanned_pdf: bool = False
+    scanned_pages: List[int] = Field(default_factory=list)
 
 class ResumeOutput(BaseModel):
     model_config = ConfigDict(extra="ignore")

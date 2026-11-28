@@ -97,11 +97,14 @@ if not api_key:
 if "orchestrator" not in st.session_state:
     st.session_state.orchestrator = ResumeParserOrchestrator()
 
-# Initialize MongoDB connection
+# Initialize MongoDB connection safely
 if "mongo_client" not in st.session_state:
     st.session_state.mongo_client = MongoDBClient()
 
-mongo_connected = st.session_state.mongo_client.ping()
+try:
+    mongo_connected = st.session_state.mongo_client.ping()
+except Exception:
+    mongo_connected = False
 
 # Automatic upload is disabled by default
 auto_upload = False
@@ -176,7 +179,58 @@ with nav_tab1:
             st.divider()
             st.subheader("📋 Parsed Sections")
 
-            tab_json, = st.tabs(["Raw JSON"])
+            tab_preview, tab_json = st.tabs(["Structured View", "Raw JSON"])
+
+            with tab_preview:
+                profile = data.get("profile", {})
+                st.markdown(f"### {profile.get('full_name') or 'Candidate Profile'}")
+
+                p_cols = st.columns(5)
+                p_cols[0].markdown(f"**Email:** {profile.get('email') or '—'}")
+                p_cols[1].markdown(f"**Phone:** {profile.get('phone') or '—'}")
+                p_cols[2].markdown(f"**Location:** {profile.get('location') or '—'}")
+
+                linkedin_url = profile.get("linkedin_url")
+                linkedin_display = f"[LinkedIn]({linkedin_url})" if linkedin_url else "—"
+                p_cols[3].markdown(f"**LinkedIn:** {linkedin_display}")
+
+                github_url = profile.get("github_url")
+                github_display = f"[GitHub]({github_url})" if github_url else "—"
+                p_cols[4].markdown(f"**GitHub:** {github_display}")
+
+                if profile.get("portfolio_url"):
+                    st.markdown(f"**Portfolio / Website:** [{profile.get('portfolio_url')}]({profile.get('portfolio_url')})")
+
+                if profile.get("summary"):
+                    st.info(f"**Summary:** {profile.get('summary')}")
+
+                st.markdown("#### 🛠️ Technical Skills")
+                skills = data.get("technical_skills", {}).get("technologies", [])
+                if skills:
+                    st.write(", ".join([f"`{skill}`" for skill in skills]))
+                else:
+                    st.caption("No technical skills detected.")
+
+                st.markdown("#### 📂 Projects")
+                projects = data.get("projects", [])
+                if projects:
+                    for proj in projects:
+                        with st.expander(f"**{proj.get('title')}** ({proj.get('role') or 'Developer'})"):
+                            st.write(proj.get("description") or "No description provided.")
+                            if proj.get("technologies"):
+                                st.caption(f"Tech: {', '.join(proj.get('technologies'))}")
+                else:
+                    st.caption("No projects detected.")
+
+                st.markdown("#### 💼 Experience")
+                experiences = data.get("experience", [])
+                if experiences:
+                    for exp in experiences:
+                        with st.expander(f"**{exp.get('role')}** at {exp.get('company')}"):
+                            st.caption(f"Dates: {exp.get('start_date') or 'N/A'} - {exp.get('end_date') or 'N/A'} ({exp.get('experience_type')})")
+                            st.write(exp.get("description") or "")
+                else:
+                    st.caption("No experience records detected.")
 
             with tab_json:
                 json_str = json.dumps(data, indent=2)
@@ -217,6 +271,7 @@ with nav_tab2:
                         with c1:
                             st.write(f"**File:** `{file_name}`")
                             st.write(f"**File Hash:** `{r.get('metadata', {}).get('file_hash', 'N/A')}`")
+                            st.write(f"**Schema Version:** `{r.get('metadata', {}).get('schema_version', '1.0')}`")
                             st.write(f"**Uploaded:** {uploaded_at}")
                         with c2:
                             tech_skills = r.get("technical_skills", {}).get("technologies", [])

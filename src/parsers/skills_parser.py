@@ -47,11 +47,13 @@ ALWAYS_STRICT_TOKENS: Set[str] = {"c", "r", "go", "ai", "ml", "cv", "nlp"}
 # Aspirational / learning phrases where mentioned technologies are NOT acquired skills
 ASPIRATIONAL_PATTERNS = [
     re.compile(
+        r"(?<!machine\s)(?<!deep\s)(?<!reinforcement\s)(?<!transfer\s)(?<!statistical\s)(?<!federated\s)"
         r"\b(?:interested\s+in\s+(?:learning|exploring|working\s+with)|"
-        r"currently\s+learning|eager\s+to\s+learn|learning|"
+        r"currently\s+learning|eager\s+to\s+learn|(?:started|still)\s+learning|"
         r"aiming\s+to\s+learn|plans?\s+to\s+learn|planning\s+to\s+learn|"
         r"want\s+to\s+learn|aspire\s+to\s+learn|looking\s+forward\s+to\s+learn|"
-        r"beginner\s+(?:in|exploring)|enthusiastic\s+to\s+learn)\b[^.;\n]+",
+        r"beginner\s+(?:in|exploring)|enthusiastic\s+to\s+learn|"
+        r"learning\s+(?:about\s+|how\s+to\s+|[a-z0-9+#.]+))\b[^.;\n]*",
         re.IGNORECASE,
     ),
 ]
@@ -70,7 +72,9 @@ AMBIGUOUS_GO_VERB_RE = re.compile(
 
 # Tech-stack header / prefix indicators on the line
 TECH_PREFIX_RE = re.compile(
-    r"^(?:languages|frameworks|tools|technologies|tech\s+stack|environment|databases|cloud|devops)\s*[:\-–|]",
+    r"^(?:languages|programming\s+languages|frameworks|libraries|tools|technologies|"
+    r"tech\s+stack|environment|databases|cloud|devops|machine\s+learning|ai\s*/\s*ml|"
+    r"deep\s+learning|data\s+science|frontend|backend|platforms|core\s+competencies)\s*[:\-–|]",
     re.IGNORECASE,
 )
 

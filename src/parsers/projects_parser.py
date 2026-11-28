@@ -147,9 +147,11 @@ def _enrich_project_technologies(proj: Project) -> List[str]:
 
 
 def _looks_like_project_header(line: str) -> bool:
+    if line.endswith(".") or len(line.split()) > 8:
+        return False
     if any(sep in line for sep in (" | ", " – ", " — ")) and len(line) <= 90:
         return True
-    if " - " in line and len(line.split()) <= 10:
+    if " - " in line and len(line.split()) <= 8:
         return True
     return False
 
@@ -292,7 +294,20 @@ def parse_projects_candidates(
             last_was_bullet = False
             continue
 
-        if not current_candidate or (current_candidate.name and current_candidate.highlights and (not last_was_bullet or _looks_like_project_header(line))):
+        # Check if line is a standalone role for current project
+        if current_candidate and not current_candidate.role and _ROLE_KEYWORD_RE and _ROLE_KEYWORD_RE.search(clean_text) and len(clean_text.split()) <= 4:
+            current_candidate.role = clean_text
+            current_candidate.raw_lines.append(line)
+            last_was_bullet = False
+            continue
+
+        starts_new_project = False
+        if not current_candidate:
+            starts_new_project = True
+        elif current_candidate.name and (current_candidate.highlights or current_candidate.role) and _looks_like_project_header(line):
+            starts_new_project = True
+
+        if starts_new_project:
             if current_candidate:
                 raw_candidates.append(current_candidate)
 
@@ -320,7 +335,7 @@ def parse_projects_candidates(
                 current_candidate.highlights[-1] = f"{current_candidate.highlights[-1]} {line}"
             else:
                 current_candidate.highlights.append(line)
-                last_was_bullet = False
+                last_was_bullet = True
             if line_link and not current_candidate.link:
                 current_candidate.link = line_link
 

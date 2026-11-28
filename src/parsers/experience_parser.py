@@ -117,7 +117,7 @@ def _split_compound_header(line: str) -> Tuple[Optional[str], Optional[str], Opt
         text = parts[0]
         if _is_probable_role(text):
             role = text
-        else:
+        elif len(text.split()) <= 5 and not text.endswith("."):
             company = text
     elif len(parts) == 2:
         p0, p1 = parts[0], parts[1]
@@ -297,7 +297,7 @@ def parse_experience_candidates(
             is_current = bool(date_range.get("is_current", False))
 
             if current_candidate and (current_candidate.title or current_candidate.company or current_candidate.highlights):
-                if current_candidate.start_date is None and current_candidate.title is not None and not current_candidate.highlights:
+                if current_candidate.start_date is None and (current_candidate.title is not None or current_candidate.company is not None) and not current_candidate.highlights:
                     current_candidate.start_date = start_value
                     current_candidate.end_date = end_value
                     current_candidate.is_current = is_current
@@ -368,7 +368,7 @@ def parse_experience_candidates(
             and len(line.split()) <= 8
         ):
             raw_candidates.append(current_candidate)
-            current_candidate = ExperienceCandidate(raw_lines=[line])
+            current_candidate = None
             last_was_bullet = False
 
         if not current_candidate:
@@ -377,21 +377,26 @@ def parse_experience_candidates(
         current_candidate.raw_lines.append(line)
 
         if not current_candidate.title or not current_candidate.company:
-            r, c, loc = _split_compound_header(line)
-            if r and not current_candidate.title:
-                current_candidate.title = r
-            if c and not current_candidate.company and c.lower() not in _GENERIC_COMPANY_NAMES:
-                current_candidate.company = c
-            if loc and not current_candidate.location:
-                current_candidate.location = loc
-            last_was_bullet = False
+            has_delimiter = any(d in line for d in [" | ", " - ", " – ", " — ", " // ", " at "])
+            if (has_delimiter and len(line.split()) <= 15) or (len(line.split()) <= 8 and not line.endswith(".")):
+                r, c, loc = _split_compound_header(line)
+                if r and not current_candidate.title:
+                    current_candidate.title = r
+                if c and not current_candidate.company and c.lower() not in _GENERIC_COMPANY_NAMES:
+                    current_candidate.company = c
+                if loc and not current_candidate.location:
+                    current_candidate.location = loc
+                last_was_bullet = False
+            else:
+                current_candidate.highlights.append(line)
+                last_was_bullet = True
         else:
             # Check for wrapped bullet continuation
             if _is_bullet_continuation(line, last_was_bullet, bool(current_candidate.highlights)):
                 current_candidate.highlights[-1] = f"{current_candidate.highlights[-1]} {line}"
             else:
                 current_candidate.highlights.append(line)
-                last_was_bullet = False
+                last_was_bullet = True
 
         i += 1
 

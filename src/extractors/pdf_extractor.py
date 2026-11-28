@@ -1,7 +1,7 @@
 """
 src/extractors/pdf_extractor.py
 High-performance PDF text and hyperlink extraction using PyMuPDF (fitz)
-with conditional fallback to pdfplumber.
+with two-column layout-aware reconstruction and conditional fallback to pdfplumber.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import hashlib
 import io
 import logging
 import re
-from typing import Any, Dict, List, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 try:
     import pymupdf as fitz
@@ -26,9 +26,102 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 
+def _cluster_words_into_lines(words: List[Tuple[Any, ...]], y_tolerance: float = 3.0) -> List[str]:
+    """Group word tuples (x0, y0, x1, y1, text, ...) into reading-order lines."""
+    if not words:
+        return []
+
+    sorted_words = sorted(words, key=lambda w: (round(w[1] / y_tolerance), w[0]))
+    lines: List[List[Tuple[Any, ...]]] = []
+    current_line: List[Tuple[Any, ...]] = []
+    current_y: Optional[float] = None
+
+    for w in sorted_words:
+        y0 = float(w[1])
+        if current_y is None or abs(y0 - current_y) <= y_tolerance:
+            current_line.append(w)
+            if current_y is None:
+                current_y = y0
+        else:
+            lines.append(sorted(current_line, key=lambda item: item[0]))
+            current_line = [w]
+            current_y = y0
+
+    if current_line:
+        lines.append(sorted(current_line, key=lambda item: item[0]))
+
+    return [" ".join(str(w[4]) for w in line_words).strip() for line_words in lines if line_words]
+
+
+def _extract_two_column_page_text(page: Any) -> Optional[str]:
+    """
+    Detect a clear vertical column gutter on a PDF page and reconstruct
+    top banner + left column + right column in reading order.
+    Returns None if the page is single-column or ambiguous.
+    """
+    page_width = float(getattr(page.rect, "width", 0.0) or 0.0)
+    if page_width < 250.0:
+        return None
+
+    words = page.get_text("words")
+    if not words or len(words) < 30:
+        return None
+
+    # Search for a vertical gutter between 30% and 65% of page width
+    best_split_x: Optional[float] = None
+    min_crossing = len(words)
+    start_x = int(page_width * 0.30)
+    end_x = int(page_width * 0.65)
+
+    for candidate_x in range(start_x, end_x, 8):
+        crossing = sum(1 for w in words if w[0] < candidate_x - 2 < w[2])
+        if crossing < min_crossing:
+            min_crossing = crossing
+            best_split_x = float(candidate_x)
+            if crossing == 0:
+                break
+
+    if best_split_x is None:
+        return None
+
+    # Separate any full-width banner lines at the very top that cross the gutter
+    banner_bottom_y = 0.0
+    crossing_words = [w for w in words if w[0] < best_split_x - 2 < w[2]]
+    if crossing_words:
+        # Only allow banner crossing near top (< 28% page height)
+        page_height = float(getattr(page.rect, "height", 800.0) or 800.0)
+        if any(w[1] > page_height * 0.28 for w in crossing_words):
+            return None
+        if len(crossing_words) > max(4, int(len(words) * 0.08)):
+            return None
+        banner_bottom_y = max(float(w[3]) for w in crossing_words) + 2.0
+
+    banner_words = [w for w in words if w[1] < banner_bottom_y]
+    body_words = [w for w in words if w[1] >= banner_bottom_y]
+
+    left_words = [w for w in body_words if w[2] <= best_split_x + 2]
+    right_words = [w for w in body_words if w[0] >= best_split_x - 2]
+
+    if len(left_words) < 10 or len(right_words) < 10:
+        return None
+
+    # Ensure both columns span multiple distinct vertical lines (not an inline table row)
+    left_lines_y = {round(w[1] / 6.0) for w in left_words}
+    right_lines_y = {round(w[1] / 6.0) for w in right_words}
+    if len(left_lines_y) < 4 or len(right_lines_y) < 4:
+        return None
+
+    chunks: List[str] = []
+    if banner_words:
+        chunks.extend(_cluster_words_into_lines(banner_words))
+    chunks.extend(_cluster_words_into_lines(left_words))
+    chunks.extend(_cluster_words_into_lines(right_words))
+    return "\n".join(line for line in chunks if line)
+
+
 def _extract_with_pymupdf(file_bytes: bytes) -> Dict[str, Any]:
     """
-    Extracts text using PyMuPDF's built-in layout/column-aware sorting,
+    Extracts text using PyMuPDF's layout/column-aware reconstruction,
     along with embedded hyperlinks.
     """
     extracted_pages: List[str] = []
@@ -37,15 +130,13 @@ def _extract_with_pymupdf(file_bytes: bytes) -> Dict[str, Any]:
     with fitz.open(stream=file_bytes, filetype="pdf") as doc:
         page_count = len(doc)
         for page in doc:
-            # 1. Extract embedded hyperlinks
             for link in page.get_links():
                 uri = link.get("uri")
                 if uri and uri.startswith(("http://", "https://", "mailto:")):
                     hyperlinks.add(uri.strip())
 
-            # 2. Extract column-aware sorted text
-            # sort=True handles multi-column layout detection natively
-            page_text = page.get_text("text", sort=True).strip()
+            two_col_text = _extract_two_column_page_text(page)
+            page_text = two_col_text if two_col_text else page.get_text("text", sort=True).strip()
             if page_text:
                 page_text = re.sub(r"\(cid:\d+\)", "•", page_text)
                 extracted_pages.append(page_text)
@@ -74,7 +165,6 @@ def _extract_with_pdfplumber_fallback(file_bytes: bytes) -> Dict[str, Any]:
     with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
         page_count = len(pdf.pages)
         for page in pdf.pages:
-            # layout=True preserves visual positioning/columns in pdfplumber
             text = page.extract_text(layout=True)
             if text and text.strip():
                 text = re.sub(r"\(cid:\d+\)", "•", text.strip())
@@ -104,7 +194,6 @@ def extract_pdf_data(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     result: Dict[str, Any] = {"text": "", "page_count": 0, "hyperlinks": set()}
     used_fallback = False
 
-    # Attempt PyMuPDF extraction
     if PYMUPDF_AVAILABLE:
         try:
             result = _extract_with_pymupdf(file_bytes)
@@ -119,7 +208,6 @@ def extract_pdf_data(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     raw_text = result["text"]
     hyperlinks = result["hyperlinks"]
 
-    # Trigger fallback only if not already executed and text is suspiciously short
     if not used_fallback and len(raw_text.strip()) < 50:
         fallback_result = _extract_with_pdfplumber_fallback(file_bytes)
         if len(fallback_result["text"].strip()) > len(raw_text.strip()):

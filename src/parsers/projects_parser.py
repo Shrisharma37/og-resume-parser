@@ -1,120 +1,396 @@
-"""High-performance deterministic parser for technical projects."""
+"""
+src/parsers/projects_parser.py
+High-performance deterministic parser for technical projects.
+Supports wrapped description merging, role & demo/repo link extraction,
+rejection of generic placeholder titles ('Untitled Project', 'Projects', etc.),
+and per-project technology extraction without polluting global skills.
+"""
+
+from __future__ import annotations
 
 import re
-from typing import List, Optional
-from pydantic import BaseModel, Field
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Set, Tuple
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from src.parsers.date_parser import extract_date_range
+from src.parsers.date_parser import extract_date_range, normalize_iso_date
+from src.parsers.knowledge_base import load_knowledge_base
+from src.parsers.skills_parser import extract_skills
+
+_KB = load_knowledge_base()
+_PROJ_KB = _KB.get("project_rules", {})
+_PROFILE_EXCLUDED_URLS = [
+    re.compile(pat, re.IGNORECASE)
+    for pat in _KB.get("profile_rules", {}).get("social_and_portfolio_rules", {}).get("excluded_url_patterns", [])
+]
+
+_TECH_PREFIXES = sorted(_PROJ_KB.get("tech_stack_prefixes", []), key=len, reverse=True)
+TECH_DELIM_RE = re.compile(
+    r"(?:" + "|".join(re.escape(p) for p in _TECH_PREFIXES) + r")\s*[:\-–|]\s*(.+)",
+    re.IGNORECASE,
+)
+
+_ROLE_LINE_RE = re.compile(r"^(?:my\s+role|role)\s*[:\-]\s*(.+)$", re.IGNORECASE)
+_ROLE_KEYWORDS: List[str] = sorted(_PROJ_KB.get("project_role_keywords", []), key=len, reverse=True)
+_ROLE_KEYWORD_RE = (
+    re.compile(r"\b(" + "|".join(re.escape(k) for k in _ROLE_KEYWORDS) + r")\b", re.IGNORECASE)
+    if _ROLE_KEYWORDS
+    else None
+)
+
+_LINK_DOMAINS = tuple(d.lower() for d in _PROJ_KB.get("project_link_domains", []))
+_URL_RE = re.compile(r"https?://[^\s,;)\]>\"']+", re.IGNORECASE)
 
 BULLET_RE = re.compile(r"^\s*([•\-\*▪\u2022\u2013\u2014]|\(cid:\d+\)|\d+[\.\)])\s*")
-TECH_DELIM_RE = re.compile(r"(?:tech(?:nologies)?|tools|stack|built with)[\s:]+(.*)", re.IGNORECASE)
+
+_GENERIC_TITLES: Set[str] = {
+    "untitled project",
+    "untitled",
+    "project",
+    "projects",
+    "key projects",
+    "academic projects",
+    "personal projects",
+    "selected projects",
+    "course projects",
+    "major project",
+    "minor project",
+}
+
+
+@dataclass
+class ProjectCandidate:
+    """Internal candidate representation holding source spans and unresolved fragments."""
+    raw_lines: List[str] = field(default_factory=list)
+    name: Optional[str] = None
+    role: Optional[str] = None
+    description: Optional[str] = None
+    technologies: List[str] = field(default_factory=list)
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    highlights: List[str] = field(default_factory=list)
+    link: Optional[str] = None
+    confidence: float = 0.0
+    source_spans: List[Tuple[int, int]] = field(default_factory=list)
 
 
 class Project(BaseModel):
-    name: str
+    model_config = ConfigDict(extra="ignore")
+
+    name: Optional[str] = None
+    title: Optional[str] = None
+    role: Optional[str] = None
     description: Optional[str] = None
     technologies: List[str] = Field(default_factory=list)
     start_date: Optional[str] = None
     end_date: Optional[str] = None
     highlights: List[str] = Field(default_factory=list)
     link: Optional[str] = None
+    confidence: float = 0.0
+
+    @model_validator(mode="before")
+    @classmethod
+    def sync_name_and_title(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            val = data.get("name") or data.get("title")
+            if val and val.strip().lower() in _GENERIC_TITLES:
+                val = None
+            data["name"] = val
+            data["title"] = val
+        return data
 
 
-def _normalize_iso_date(value: Optional[str]) -> Optional[str]:
-    """Normalize month/year strings to ISO-like YYYY-MM values, while preserving current statuses."""
-    if not value:
-        return None
-
-    value = value.strip()
-    if re.fullmatch(r"(?:Present|Current|Ongoing|Till Date|Now)", value, re.IGNORECASE):
-        return None
-
-    match = re.fullmatch(r"(?P<month>Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s*(?P<year>\d{4})", value, re.IGNORECASE)
-    if match:
-        month_map = {
-            "jan": "01", "january": "01",
-            "feb": "02", "february": "02",
-            "mar": "03", "march": "03",
-            "apr": "04", "april": "04",
-            "may": "05",
-            "jun": "06", "june": "06",
-            "jul": "07", "july": "07",
-            "aug": "08", "august": "08",
-            "sep": "09", "sept": "09", "september": "09",
-            "oct": "10", "october": "10",
-            "nov": "11", "november": "11",
-            "dec": "12", "december": "12",
-        }
-        return f"{match.group('year')}-{month_map[match.group('month').lower()]}"
-
-    if re.fullmatch(r"\d{4}", value):
-        return value
-
-    return value
+def _is_valid_project_url(url: str) -> bool:
+    return not any(pat.search(url) for pat in _PROFILE_EXCLUDED_URLS)
 
 
-def parse_projects(raw_text: str) -> List[Project]:
-    """Parses project listings and extracts names, tech stacks, and bullet highlights."""
+def _extract_project_link(text: str) -> Optional[str]:
+    urls = _URL_RE.findall(text or "")
+    for url in urls:
+        clean = url.rstrip(".,;:!?)>\"'")
+        if not _is_valid_project_url(clean):
+            continue
+        lower = clean.lower()
+        if any(dom in lower for dom in _LINK_DOMAINS):
+            return clean
+    for url in urls:
+        clean = url.rstrip(".,;:!?)>\"'")
+        if _is_valid_project_url(clean):
+            return clean
+    return None
+
+
+def _enrich_project_technologies(proj: Project) -> List[str]:
+    """Merge explicit stack technologies with skills detected in title and description."""
+    ordered: List[str] = []
+    seen = set()
+
+    for t in proj.technologies:
+        clean = t.strip()
+        if clean and clean.lower() not in seen:
+            seen.add(clean.lower())
+            ordered.append(clean)
+
+    search_parts = [proj.name or proj.title or ""] + proj.highlights
+    if proj.description:
+        search_parts.append(proj.description)
+    search_text = "\n".join(search_parts)
+    if search_text.strip():
+        skills_map = extract_skills(search_text)
+        for bucket in skills_map.values():
+            for skill in bucket:
+                if skill.lower() not in seen:
+                    seen.add(skill.lower())
+                    ordered.append(skill)
+
+    return ordered
+
+
+def _looks_like_project_header(line: str) -> bool:
+    if any(sep in line for sep in (" | ", " – ", " — ")) and len(line) <= 90:
+        return True
+    if " - " in line and len(line.split()) <= 10:
+        return True
+    return False
+
+
+def _compute_project_confidence(
+    name: Optional[str],
+    role: Optional[str],
+    highlights: List[str],
+    technologies: List[str],
+    link: Optional[str],
+) -> float:
+    """Computes transparent confidence score for an extracted project candidate."""
+    score = 0.0
+    if name and name.strip().lower() not in _GENERIC_TITLES:
+        score += 0.40
+    if highlights:
+        score += 0.25
+    if technologies:
+        score += 0.20
+    if link:
+        score += 0.10
+    if role:
+        score += 0.05
+    return max(0.0, min(1.0, round(score, 2)))
+
+
+def _is_project_bullet_continuation(
+    line: str,
+    last_was_bullet: bool,
+    has_highlights: bool,
+) -> bool:
+    """Detects whether an unbulleted line is a wrapped continuation of preceding project bullet."""
+    if not (last_was_bullet and has_highlights):
+        return False
+    if extract_date_range(line):
+        return False
+    if _looks_like_project_header(line):
+        return False
+    if line[0].islower():
+        return True
+    if line[0] in {",", ";", ")", "]", "}", "-", "—", "–", "/"}:
+        return True
+    if len(line.split()) <= 8 and not any(sep in line for sep in (" | ", " - ", " – ")):
+        return True
+    return False
+
+
+def parse_projects_candidates(
+    raw_text: str,
+) -> Tuple[List[Project], List[Dict[str, Any]]]:
+    """
+    Parses project listings and extracts names, roles, links, tech stacks, and highlights.
+    Returns:
+        (accepted_projects, unresolved_project_blocks)
+    """
     if not raw_text or not raw_text.strip():
-        return []
+        return [], []
 
     lines = [line.strip() for line in raw_text.splitlines() if line.strip()]
-    projects: List[Project] = []
-    current_proj: Optional[Project] = None
+    raw_candidates: List[ProjectCandidate] = []
+    current_candidate: Optional[ProjectCandidate] = None
+    last_was_bullet = False
 
     for line in lines:
         date_range = extract_date_range(line)
         is_bullet = bool(BULLET_RE.match(line))
         clean_text = BULLET_RE.sub("", line).strip()
+        line_link = _extract_project_link(clean_text)
+
+        role_match = _ROLE_LINE_RE.match(clean_text)
+        if role_match and current_candidate:
+            current_candidate.role = role_match.group(1).strip()
+            current_candidate.raw_lines.append(line)
+            last_was_bullet = False
+            continue
 
         tech_match = TECH_DELIM_RE.search(clean_text)
-        if tech_match and current_proj:
+        if tech_match and current_candidate:
             raw_techs = tech_match.group(1)
             parsed_techs = [t.strip() for t in re.split(r"[,|/•]", raw_techs) if t.strip()]
-            current_proj.technologies.extend(parsed_techs)
+            current_candidate.technologies.extend(parsed_techs)
+            if line_link and not current_candidate.link:
+                current_candidate.link = line_link
+            current_candidate.raw_lines.append(line)
+            last_was_bullet = False
             continue
 
         if is_bullet:
-            if not current_proj:
-                current_proj = Project(name="Key Projects")
-            current_proj.highlights.append(clean_text)
+            if not current_candidate:
+                current_candidate = ProjectCandidate()
+            current_candidate.raw_lines.append(line)
+            if line_link and _URL_RE.fullmatch(clean_text):
+                if not current_candidate.link:
+                    current_candidate.link = line_link
+                last_was_bullet = False
+                continue
+            current_candidate.highlights.append(clean_text)
+            if line_link and not current_candidate.link:
+                current_candidate.link = line_link
+            last_was_bullet = True
             continue
 
         if date_range:
-            start_value = _normalize_iso_date(date_range.get("start_date"))
-            end_value = _normalize_iso_date(date_range.get("end_date"))
-            if current_proj and (current_proj.name or current_proj.highlights) and current_proj.start_date is None:
-                current_proj.start_date = start_value
-                current_proj.end_date = end_value
+            start_value = normalize_iso_date(date_range.get("start_date"))
+            end_value = normalize_iso_date(date_range.get("end_date"))
+            if current_candidate and (current_candidate.name or current_candidate.highlights) and current_candidate.start_date is None and not current_candidate.highlights:
+                current_candidate.start_date = start_value
+                current_candidate.end_date = end_value
+                if line_link and not current_candidate.link:
+                    current_candidate.link = line_link
+                current_candidate.raw_lines.append(line)
+                last_was_bullet = False
                 continue
-            if current_proj and (current_proj.name or current_proj.highlights):
-                projects.append(current_proj)
 
-            proj_title = re.sub(date_range.get("raw_match", ""), "", line, flags=re.IGNORECASE)
-            proj_title = proj_title.strip().strip(",|-/:") or "Untitled Project"
+            if current_candidate and (current_candidate.name or current_candidate.highlights):
+                raw_candidates.append(current_candidate)
 
-            current_proj = Project(
+            raw_match = date_range.get("raw_match", "")
+            proj_title = re.sub(re.escape(raw_match), "", line, flags=re.IGNORECASE) if raw_match else line
+            proj_title = proj_title.strip().strip(",|-/:")
+            if proj_title.lower() in _GENERIC_TITLES:
+                proj_title = None
+
+            current_candidate = ProjectCandidate(
+                raw_lines=[line],
                 name=proj_title,
                 start_date=start_value,
                 end_date=end_value,
+                link=line_link,
             )
+            last_was_bullet = False
             continue
 
-        if not current_proj or (current_proj.name and current_proj.highlights):
-            if current_proj:
-                projects.append(current_proj)
+        # Pure URL line belongs to current project
+        if line_link and _URL_RE.fullmatch(clean_text.strip()):
+            if current_candidate:
+                if not current_candidate.link:
+                    current_candidate.link = line_link
+                current_candidate.raw_lines.append(line)
+            last_was_bullet = False
+            continue
 
-            parts = [p.strip() for p in re.split(r" \| | - | – ", line) if p.strip()]
+        if not current_candidate or (current_candidate.name and current_candidate.highlights and (not last_was_bullet or _looks_like_project_header(line))):
+            if current_candidate:
+                raw_candidates.append(current_candidate)
+
+            parts = [p.strip() for p in re.split(r" \| | - | – | — ", line) if p.strip()]
             proj_name = parts[0]
-            current_proj = Project(name=proj_name)
+            if line_link:
+                proj_name = _URL_RE.sub("", proj_name).strip(" ,|-/:") or parts[0]
+
+            if proj_name.lower() in _GENERIC_TITLES:
+                proj_name = None
+
+            current_candidate = ProjectCandidate(raw_lines=[line], name=proj_name, link=line_link)
 
             if len(parts) > 1:
-                techs = [t.strip() for t in re.split(r"[,/]", parts[1]) if t.strip()]
-                current_proj.technologies.extend(techs)
+                part1 = parts[1]
+                if _ROLE_KEYWORD_RE and _ROLE_KEYWORD_RE.fullmatch(part1):
+                    current_candidate.role = part1
+                else:
+                    techs = [t.strip() for t in re.split(r"[,/]", part1) if t.strip()]
+                    current_candidate.technologies.extend(techs)
+            last_was_bullet = False
         else:
-            current_proj.highlights.append(line)
+            current_candidate.raw_lines.append(line)
+            if _is_project_bullet_continuation(line, last_was_bullet, bool(current_candidate.highlights)):
+                current_candidate.highlights[-1] = f"{current_candidate.highlights[-1]} {line}"
+            else:
+                current_candidate.highlights.append(line)
+                last_was_bullet = False
+            if line_link and not current_candidate.link:
+                current_candidate.link = line_link
 
-    if current_proj and (current_proj.name or current_proj.highlights):
-        projects.append(current_proj)
+    if current_candidate and (current_candidate.name or current_candidate.highlights):
+        raw_candidates.append(current_candidate)
 
-    return projects
+    accepted: List[Project] = []
+    unresolved: List[Dict[str, Any]] = []
+
+    for cand in raw_candidates:
+        # Promote first highlight if title was generic or absent and candidate highlight looks like a title
+        if (not cand.name or cand.name.lower() in _GENERIC_TITLES) and cand.highlights:
+            first_h = cand.highlights[0].strip()
+            if len(first_h) <= 80 and not _URL_RE.fullmatch(first_h) and first_h.lower() not in _GENERIC_TITLES:
+                cand.name = first_h
+                cand.highlights = cand.highlights[1:]
+
+        if not cand.role and _ROLE_KEYWORD_RE is not None and cand.highlights:
+            role_search = _ROLE_KEYWORD_RE.search(" ".join(cand.highlights[:1]))
+            if role_search and "solo project" in role_search.group(1).lower():
+                cand.role = role_search.group(1)
+
+        cand.confidence = _compute_project_confidence(
+            name=cand.name,
+            role=cand.role,
+            highlights=cand.highlights,
+            technologies=cand.technologies,
+            link=cand.link,
+        )
+
+        # Reject if generic title and no content, or insufficient confidence
+        if (not cand.name or cand.name.lower() in _GENERIC_TITLES) and not cand.highlights and not cand.role and not cand.technologies:
+            continue
+
+        if cand.confidence < 0.35 and not cand.highlights:
+            unresolved.append({
+                "raw_lines": cand.raw_lines,
+                "confidence": cand.confidence,
+                "reason": "insufficient_project_metadata",
+                "extracted": {
+                    "name": cand.name,
+                    "role": cand.role,
+                    "highlights_count": len(cand.highlights),
+                    "technologies": cand.technologies,
+                },
+            })
+            continue
+
+        final_title = cand.name if (cand.name and cand.name.lower() not in _GENERIC_TITLES) else None
+        proj_obj = Project(
+            name=final_title,
+            title=final_title,
+            role=cand.role,
+            description="\n".join(cand.highlights) if cand.highlights else None,
+            technologies=cand.technologies,
+            start_date=cand.start_date,
+            end_date=cand.end_date,
+            highlights=cand.highlights,
+            link=cand.link,
+            confidence=cand.confidence,
+        )
+        proj_obj.technologies = _enrich_project_technologies(proj_obj)
+        accepted.append(proj_obj)
+
+    return accepted, unresolved
+
+
+def parse_projects(raw_text: str) -> List[Project]:
+    """
+    Public backward-compatible interface: returns list of accepted Project records.
+    """
+    accepted, _ = parse_projects_candidates(raw_text)
+    return accepted

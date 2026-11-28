@@ -1,6 +1,6 @@
 from datetime import datetime
-from typing import Any, List, Optional
-from pydantic import BaseModel, Field, HttpUrl, model_validator
+from typing import Any, Dict, List, Optional
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
 
 
 class Profile(BaseModel):
@@ -25,7 +25,7 @@ class TechnicalSkills(BaseModel):
     technologies: List[str] = Field(default_factory=list)
 
 class Project(BaseModel):
-    title: str = "Untitled Project"
+    title: Optional[str] = None
     name: Optional[str] = None
     role: Optional[str] = None
     description: Optional[str] = None
@@ -37,7 +37,7 @@ class Project(BaseModel):
     def normalize_input(cls, data: Any) -> Any:
         if isinstance(data, dict):
             if "title" not in data and "name" in data:
-                data["title"] = data.get("name") or "Untitled Project"
+                data["title"] = data.get("name")
             elif "title" in data and not data["title"] and data.get("name"):
                 data["title"] = data["name"]
             if isinstance(data.get("description"), list):
@@ -45,7 +45,7 @@ class Project(BaseModel):
             return data
         elif hasattr(data, "model_dump") or hasattr(data, "__dict__"):
             dump = data.model_dump() if hasattr(data, "model_dump") else getattr(data, "__dict__", {})
-            title = dump.get("title") or dump.get("name") or "Untitled Project"
+            title = dump.get("title") or dump.get("name")
             desc = dump.get("description")
             if not desc and dump.get("highlights"):
                 desc = "\n".join(dump["highlights"])
@@ -62,7 +62,7 @@ class Project(BaseModel):
         return data
 
 class Experience(BaseModel):
-    company: str = "Unknown Company"
+    company: Optional[str] = None
     role: Optional[str] = None
     experience_type: Optional[str] = "full_time"  # internship, volunteer, other, etc.
     start_date: Optional[str] = None
@@ -76,8 +76,6 @@ class Experience(BaseModel):
         if isinstance(data, dict):
             if "role" not in data and "title" in data:
                 data["role"] = data.get("title")
-            if not data.get("company"):
-                data["company"] = "Unknown Company"
             if isinstance(data.get("description"), list):
                 data["description"] = "\n".join(data["description"])
             return data
@@ -89,7 +87,7 @@ class Experience(BaseModel):
             elif isinstance(desc, list):
                 desc = "\n".join(desc)
             return {
-                "company": dump.get("company") or "Unknown Company",
+                "company": dump.get("company"),
                 "role": dump.get("role") or dump.get("title"),
                 "experience_type": dump.get("experience_type", "full_time"),
                 "start_date": dump.get("start_date"),
@@ -99,8 +97,14 @@ class Experience(BaseModel):
             }
         return data
 
+CURRENT_SCHEMA_VERSION = "2.0"
+
+
 class Metadata(BaseModel):
-    parser_version: str = "1.0"
+    model_config = ConfigDict(extra="ignore")
+
+    schema_version: str = CURRENT_SCHEMA_VERSION
+    parser_version: str = "2.0"
     status: str = "completed"
     created_at: str
     parsed_at: str
@@ -108,9 +112,14 @@ class Metadata(BaseModel):
     file_hash: str
     file_size_bytes: int
     ai_called_for_projects_or_experience: bool = True
+    ai_used: bool = False
+    confidence: Optional[Dict[str, float]] = None
+    unresolved_blocks: Optional[Dict[str, Any]] = None
     is_scanned_pdf: bool = False
 
 class ResumeOutput(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
     profile: Profile
     education: List[EducationItem] = Field(default_factory=list)
     technical_skills: TechnicalSkills

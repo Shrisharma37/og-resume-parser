@@ -1,0 +1,405 @@
+"""
+src/adapters/legacy_resume_adapter.py
+Bidirectional adapter translating between legacy ResumeOutput and CanonicalResume.
+Preserves existing data, separates local vs global skills, and standardizes grades.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Optional, Union
+
+from src.domain_models import (
+    CanonicalResume,
+    Contact,
+    DegreeLevel,
+    Education,
+    Experience,
+    Grade,
+    GradeKind,
+    Profile,
+    Project,
+    Skill,
+    SkillCategory,
+)
+from src.parsers.skills_constants import SKILL_TAXONOMY
+from src.schemas import (
+    CURRENT_SCHEMA_VERSION,
+    EducationItem as LegacyEducationItem,
+    Experience as LegacyExperience,
+    Metadata as LegacyMetadata,
+    Profile as LegacyProfile,
+    Project as LegacyProject,
+    ResumeOutput as LegacyResumeOutput,
+    TechnicalSkills as LegacyTechnicalSkills,
+)
+
+PERCENTAGE_RE = re.compile(r"([0-9]{1,3}(?:\.[0-9]+)?)\s*%", re.IGNORECASE)
+SLASH_GRADE_RE = re.compile(
+    r"([0-9]+(?:\.[0-9]+)?)\s*/\s*([0-9]+(?:\.[0-9]+)?)", re.IGNORECASE
+)
+STANDALONE_GRADE_RE = re.compile(
+    r"(?:CGPA|GPA|SGPA)[:\s]*([0-9]+(?:\.[0-9]+)?)", re.IGNORECASE
+)
+
+
+def _infer_degree_level(degree_str: Optional[str]) -> Optional[DegreeLevel]:
+    """Infers standardized degree level from raw degree text."""
+    if not degree_str:
+        return None
+    lower = degree_str.lower()
+    if any(k in lower for k in ("ph.d", "phd", "doctorate", "doctoral")):
+        return "phd"
+    if any(k in lower for k in ("m.tech", "m.e", "master", "mca", "msc", "m.sc", "mba", "post graduate")):
+        return "masters"
+    if any(k in lower for k in ("b.tech", "b.e", "bachelor", "bca", "bsc", "b.sc", "bba", "undergraduate", "b.com", "b.a")):
+        return "bachelors"
+    if "associate" in lower:
+        return "associate"
+    if any(k in lower for k in ("diploma", "polytechnic")):
+        return "diploma"
+    if any(k in lower for k in ("12th", "class xii", "higher secondary", "senior secondary", "hsc")):
+        return "higher_secondary"
+    if any(k in lower for k in ("10th", "class x", "secondary school", "ssc", "matriculation")):
+        return "secondary"
+    return "other"
+
+
+def _parse_grade(grade_raw: Optional[str], context: str = "") -> Optional[Grade]:
+    """
+    Parses a grade or GPA string into a structured Grade domain model.
+    Infers grade.scale only when explicitly present (e.g. '8.5/10' or '3.8/4.0' or '85%').
+    Infers kind as cgpa, sgpa, gpa, percentage, marks, division, or other when detectable.
+    """
+    if not grade_raw or not str(grade_raw).strip():
+        return None
+
+    raw = str(grade_raw).strip()
+    search_text = f"{raw} {context}".lower()
+
+    # 1. Percentage check e.g. "85%", "85.5 %"
+    pct_match = PERCENTAGE_RE.search(raw)
+    if pct_match:
+        try:
+            val = float(pct_match.group(1))
+            return Grade(raw=raw, value=val, scale=100.0, kind="percentage")
+        except ValueError:
+            return Grade(raw=raw, kind="percentage")
+
+    # 2. Explicit scale with slash e.g. "8.5/10", "3.8/4.0"
+    slash_match = SLASH_GRADE_RE.search(raw)
+    if slash_match:
+        try:
+            val = float(slash_match.group(1))
+            scale = float(slash_match.group(2))
+            kind: GradeKind = "other"
+            if "cgpa" in search_text:
+                kind = "cgpa"
+            elif "sgpa" in search_text:
+                kind = "sgpa"
+            elif "gpa" in search_text:
+                kind = "gpa"
+            elif "marks" in search_text:
+                kind = "marks"
+            elif scale == 10.0:
+                kind = "cgpa"
+            elif scale == 4.0:
+                kind = "gpa"
+            return Grade(raw=raw, value=val, scale=scale, kind=kind)
+        except ValueError:
+            pass
+
+    # 3. Explicit keywords without slash e.g. "CGPA: 8.5", "GPA 3.8"
+    standalone_match = STANDALONE_GRADE_RE.search(raw)
+    if standalone_match:
+        try:
+            val = float(standalone_match.group(1))
+            kind = "cgpa" if "cgpa" in search_text else ("sgpa" if "sgpa" in search_text else "gpa")
+            return Grade(raw=raw, value=val, scale=None, kind=kind)
+        except ValueError:
+            pass
+
+    # 4. Division / Class detection e.g. "First Class with Distinction", "1st Division"
+    if any(k in search_text for k in ("first class", "second class", "division", "distinction")):
+        return Grade(raw=raw, value=None, scale=None, kind="division")
+
+    # 5. Fallback for unrecognized grade formats
+    return Grade(raw=raw, value=None, scale=None, kind="other")
+
+
+def _categorize_skill(tech_name: str) -> SkillCategory:
+    """Classifies a skill into a SkillCategory based on the knowledge base taxonomy."""
+    lower = tech_name.lower()
+    for cat, skills_set in SKILL_TAXONOMY.items():
+        if tech_name in skills_set or lower in {s.lower() for s in skills_set}:
+            if cat in (
+                "languages",
+                "frameworks_libraries",
+                "databases",
+                "cloud_devops",
+                "ai_ml_data",
+                "mobile",
+                "testing_qa",
+                "security",
+                "developer_tools",
+                "design_product",
+            ):
+                return cat  # type: ignore[return-value]
+    return "other"
+
+
+def _url_to_str(url_obj: Any) -> Optional[str]:
+    """Converts HttpUrl to string, avoiding unwanted root trailing slashes added by parser."""
+    if not url_obj:
+        return None
+    s = str(url_obj)
+    if s.endswith("/") and s.count("/") == 3:
+        return s[:-1]
+    return s
+
+
+class LegacyResumeAdapter:
+    """
+    Transforms legacy ResumeOutput models and MongoDB documents into CanonicalResume
+    and vice versa, ensuring lossless round-trip conversions and schema versioning.
+    """
+
+    @classmethod
+    def to_canonical(
+        cls, legacy_resume: Union[LegacyResumeOutput, Dict[str, Any]]
+    ) -> CanonicalResume:
+        """Converts legacy ResumeOutput or MongoDB dictionary to CanonicalResume."""
+        if isinstance(legacy_resume, dict):
+            # Normalize legacy dict to LegacyResumeOutput first to guarantee valid field access
+            legacy_model = LegacyResumeOutput.model_validate(legacy_resume)
+            extra_metadata = {
+                k: v
+                for k, v in legacy_resume.items()
+                if k not in LegacyResumeOutput.model_fields
+            }
+        elif isinstance(legacy_resume, LegacyResumeOutput):
+            legacy_model = legacy_resume
+            extra_metadata = {}
+        else:
+            raise TypeError(
+                f"Expected LegacyResumeOutput or dict, got {type(legacy_resume).__name__}"
+            )
+
+        # 1. Profile & Contact Mapping
+        contact = Contact(
+            email=legacy_model.profile.email,
+            phone_raw=legacy_model.profile.phone,
+            phone_e164=legacy_model.profile.phone,
+            location=legacy_model.profile.location,
+            linkedin_url=legacy_model.profile.linkedin_url,  # type: ignore[arg-type]
+            github_url=legacy_model.profile.github_url,      # type: ignore[arg-type]
+            portfolio_url=legacy_model.profile.portfolio_url,# type: ignore[arg-type]
+        )
+        profile = Profile(
+            full_name=legacy_model.profile.full_name,
+            contact=contact,
+            summary=legacy_model.profile.summary,
+        )
+
+        # 2. Education Mapping
+        education_list: List[Education] = []
+        for edu in legacy_model.education:
+            grade_obj = _parse_grade(edu.grade_or_gpa, context=edu.degree or "")
+            degree_level = _infer_degree_level(edu.degree)
+            is_current = bool(
+                edu.end_date
+                and edu.end_date.strip().lower() in ("present", "current", "ongoing", "now")
+            )
+            is_expected = bool(
+                edu.end_date and "expected" in edu.end_date.strip().lower()
+            ) or bool(edu.degree and "expected" in edu.degree.strip().lower())
+
+            education_list.append(
+                Education(
+                    institution=edu.institution,
+                    degree=edu.degree,
+                    degree_level=degree_level,
+                    field_of_study=edu.field_of_study,
+                    start_date=edu.start_date,
+                    end_date=edu.end_date,
+                    is_current=is_current,
+                    is_expected=is_expected,
+                    grade=grade_obj,
+                )
+            )
+
+        # 3. Skills Mapping (global technical skills)
+        skills_list: List[Skill] = []
+        for tech in legacy_model.technical_skills.technologies:
+            clean_tech = tech.strip()
+            if clean_tech:
+                cat = _categorize_skill(clean_tech)
+                skills_list.append(
+                    Skill(
+                        canonical_name=clean_tech,
+                        category=cat,
+                        aliases=[],
+                        confidence=1.0,
+                        evidence=[],
+                        proficiency="unknown",
+                    )
+                )
+
+        # 4. Experience Mapping (item-level technologies preserved)
+        experience_list: List[Experience] = []
+        for exp in legacy_model.experience:
+            exp_type = exp.experience_type if exp.experience_type else "full_time"
+            if exp_type not in (
+                "internship",
+                "volunteer",
+                "freelance",
+                "contract",
+                "part_time",
+                "full_time",
+            ):
+                exp_type = "full_time"
+
+            experience_list.append(
+                Experience(
+                    company=exp.company,
+                    role=exp.role,
+                    experience_type=exp_type,  # type: ignore[arg-type]
+                    start_date=exp.start_date,
+                    end_date=exp.end_date,
+                    description=exp.description,
+                    technologies=list(exp.technologies or []),
+                    confidence=1.0,
+                )
+            )
+
+        # 5. Projects Mapping (item-level technologies preserved)
+        project_list: List[Project] = []
+        for proj in legacy_model.projects:
+            project_list.append(
+                Project(
+                    title=proj.title or proj.name,
+                    role=proj.role,
+                    description=proj.description,
+                    technologies=list(proj.technologies or []),
+                    link=proj.link,  # type: ignore[arg-type]
+                    confidence=1.0,
+                )
+            )
+
+        # 6. Metadata Mapping (enforce schema_version="2.0")
+        meta_dict = legacy_model.metadata.model_dump()
+        meta_dict["schema_version"] = CURRENT_SCHEMA_VERSION
+        if extra_metadata:
+            meta_dict.setdefault("extra", {}).update(extra_metadata)
+
+        return CanonicalResume(
+            profile=profile,
+            education=education_list,
+            skills=skills_list,
+            projects=project_list,
+            experience=experience_list,
+            certifications=list(legacy_model.certifications or []),
+            achievements=list(legacy_model.achievements or []),
+            metadata=meta_dict,
+        )
+
+    @classmethod
+    def to_legacy(cls, canonical_resume: CanonicalResume) -> LegacyResumeOutput:
+        """Converts CanonicalResume back to legacy-compatible ResumeOutput without data loss."""
+        # 1. Profile Mapping
+        contact = canonical_resume.profile.contact
+        legacy_profile = LegacyProfile(
+            full_name=canonical_resume.profile.full_name,
+            email=str(contact.email) if contact.email else None,
+            phone=contact.phone_raw or contact.phone_e164,
+            location=contact.location,
+            linkedin_url=_url_to_str(contact.linkedin_url),
+            github_url=_url_to_str(contact.github_url),
+            portfolio_url=_url_to_str(contact.portfolio_url),
+            summary=canonical_resume.profile.summary,
+        )
+
+        # 2. Education Mapping
+        legacy_edu: List[LegacyEducationItem] = []
+        for edu in canonical_resume.education:
+            grade_str = edu.grade.raw if edu.grade else None
+            legacy_edu.append(
+                LegacyEducationItem(
+                    institution=edu.institution,
+                    degree=edu.degree,
+                    field_of_study=edu.field_of_study,
+                    start_date=edu.start_date,
+                    end_date=edu.end_date,
+                    grade_or_gpa=grade_str,
+                )
+            )
+
+        # 3. Technical Skills Mapping
+        global_techs = [s.canonical_name for s in canonical_resume.skills]
+        legacy_skills = LegacyTechnicalSkills(technologies=global_techs)
+
+        # 4. Experience Mapping
+        legacy_exp: List[LegacyExperience] = []
+        for exp in canonical_resume.experience:
+            legacy_exp.append(
+                LegacyExperience(
+                    company=exp.company,
+                    role=exp.role,
+                    experience_type=exp.experience_type,
+                    start_date=exp.start_date,
+                    end_date=exp.end_date,
+                    description=exp.description,
+                    technologies=list(exp.technologies or []),
+                )
+            )
+
+        # 5. Projects Mapping
+        legacy_proj: List[LegacyProject] = []
+        for proj in canonical_resume.projects:
+            legacy_proj.append(
+                LegacyProject(
+                    title=proj.title,
+                    name=proj.title,
+                    role=proj.role,
+                    description=proj.description,
+                    technologies=list(proj.technologies or []),
+                    link=_url_to_str(proj.link),
+                )
+            )
+
+        # 6. Metadata Mapping
+        meta_dict = dict(canonical_resume.metadata)
+        # Ensure standard legacy fields exist with sensible fallbacks
+        created_at = meta_dict.get("created_at") or meta_dict.get("parsed_at", "")
+        parsed_at = meta_dict.get("parsed_at") or created_at
+        file_name = meta_dict.get("file_name", "unknown.pdf")
+        file_hash = meta_dict.get("file_hash", "")
+        file_size = meta_dict.get("file_size_bytes", 0)
+
+        legacy_metadata = LegacyMetadata(
+            schema_version=CURRENT_SCHEMA_VERSION,
+            parser_version=meta_dict.get("parser_version", "2.0"),
+            status=meta_dict.get("status", "completed"),
+            created_at=str(created_at),
+            parsed_at=str(parsed_at),
+            file_name=str(file_name),
+            file_hash=str(file_hash),
+            file_size_bytes=int(file_size),
+            ai_called_for_projects_or_experience=meta_dict.get(
+                "ai_called_for_projects_or_experience", True
+            ),
+            ai_used=meta_dict.get("ai_used", False),
+            confidence=meta_dict.get("confidence"),
+            is_scanned_pdf=meta_dict.get("is_scanned_pdf", False),
+        )
+
+        return LegacyResumeOutput(
+            profile=legacy_profile,
+            education=legacy_edu,
+            technical_skills=legacy_skills,
+            projects=legacy_proj,
+            experience=legacy_exp,
+            certifications=list(canonical_resume.certifications or []),
+            achievements=list(canonical_resume.achievements or []),
+            metadata=legacy_metadata,
+        )

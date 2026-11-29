@@ -157,8 +157,14 @@ def _match_section_header(line: str, current_section: Optional[str] = None) -> O
 
     norm_lower = normalized.lower()
 
-    # Keep known sub-headers inside their active parent section
+    # Keep known sub-headers inside their active parent section unless it's a standalone
+    # primary canonical section header (e.g. standalone "ACHIEVEMENTS" vs inline "Achievements:")
     if current_section and norm_lower in _SUB_HEADERS_BY_PARENT.get(current_section, ()):
+        if norm_lower in COMPILED_SECTIONS and (line.strip().isupper() or not line.strip().endswith(":")):
+            for section_name in _SECTION_ORDER:
+                for pat in COMPILED_SECTIONS.get(section_name, ()):
+                    if pat.fullmatch(normalized):
+                        return section_name
         return None
 
     if norm_lower in _EXACT_PHRASE_TO_SECTION:

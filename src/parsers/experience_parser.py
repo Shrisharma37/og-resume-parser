@@ -48,6 +48,13 @@ _GENERIC_COMPANY_NAMES = {
     "experience",
     "professional experience",
     "employment",
+    "achievements",
+    "accomplishments",
+    "awards",
+    "projects",
+    "education",
+    "certifications",
+    "skills",
 }
 
 

@@ -36,6 +36,18 @@ HEADER_TITLE_WORDS = tuple(_PROFILE_KB.get("non_name_lines_keywords", [
 ]))
 _NON_NAME_SET = {w.lower() for w in HEADER_TITLE_WORDS}
 
+_INSTITUTION_NAME_KEYWORDS = {
+    "college", "university", "institute", "institution", "school", "academy",
+    "polytechnic", "technology", "engineering", "campus", "department", "faculty",
+    "vidyalaya", "vidyapith", "kendra", "trust", "society",
+}
+
+_ROLE_OR_DEGREE_KEYWORDS = {
+    "student", "candidate", "fresher", "developer", "engineer", "intern",
+    "b.tech", "m.tech", "btech", "mtech", "bca", "mca", "b.sc", "m.sc", "bsc", "msc",
+    "b.e", "m.e", "b.a", "m.a", "ph.d", "phd", "graduate", "undergraduate",
+}
+
 _LOC_REGEXES = [re.compile(pat) for pat in _LOC_KB.get("regexes", [])]
 _US_STATE_CODES = set(_LOC_KB.get("us_state_codes", []))
 _GLOBAL_PLACE_SET = {p.lower() for p in _LOC_KB.get("global_place_indicators", [])}
@@ -74,19 +86,15 @@ def _extract_phone(text: str) -> Optional[str]:
         if not line_clean:
             continue
 
-        lower = line_clean.lower()
-        has_year_range = bool(YEAR_RANGE_RE.search(line_clean))
-        has_academic_words = any(k in lower for k in GRADE_CONTEXT_WORDS) or any(
-            d in lower for d in ("b.tech", "m.tech", "degree", "education", "school", "college")
-        )
-        if has_year_range and has_academic_words:
-            continue
-
         for pat in PHONE_PATTERNS:
-            match = pat.search(line_clean)
-            if match:
+            for match in pat.finditer(line_clean):
                 candidate = match.group(0).strip()
+                if YEAR_RANGE_RE.search(candidate):
+                    continue
                 digits = re.sub(r"\D", "", candidate)
+                # Discard 8-digit strings that look like year spans e.g. 20192023
+                if len(digits) == 8 and (digits.startswith("19") or digits.startswith("20")):
+                    continue
                 if 10 <= len(digits) <= 15:
                     return candidate
     return None
@@ -96,6 +104,11 @@ def _is_non_name_line(line: str) -> bool:
     lower = line.lower().strip()
     if lower in _NON_NAME_SET:
         return True
+    tokens = set(re.findall(r"\b[a-zA-Z.]+\b", lower))
+    if tokens & _INSTITUTION_NAME_KEYWORDS:
+        return True
+    if tokens & _ROLE_OR_DEGREE_KEYWORDS:
+        return True
     # Reject headline phrases like "Senior Software Engineer | Python" or "Open to Work"
     parts = [p.strip().lower() for p in re.split(r"[|,•/]", line) if p.strip()]
     if parts and all(p in _NON_NAME_SET for p in parts):
@@ -104,6 +117,31 @@ def _is_non_name_line(line: str) -> bool:
         if kw in lower:
             return True
     return False
+
+
+def _clean_email(email: Optional[str]) -> Optional[str]:
+    if not email:
+        return None
+    cleaned = email.strip().strip("<>()[]\"',;")
+    # Strip glued degree/trailing keywords after known email providers
+    # e.g. mokshguptakatni@gmail.comb.tech -> mokshguptakatni@gmail.com
+    match = re.search(
+        r"^([A-Za-z0-9._%+-]+@(?:gmail|yahoo|outlook|hotmail|icloud|protonmail)\.com)(?:[a-zA-Z0-9._-]*)$",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if match:
+        return match.group(1).lower()
+
+    tld_match = re.search(
+        r"^([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.(?:com|org|net|edu|gov|io|ai|in|co\.in|ac\.in|edu\.in))([a-zA-Z.]+)?$",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if tld_match:
+        return tld_match.group(1).lower()
+
+    return cleaned.lower()
 
 
 def _extract_name(header: str) -> Optional[str]:
@@ -229,12 +267,14 @@ def extract_profile(raw_text: str, header_text: Optional[str] = None) -> Profile
     location = _extract_location(header)
 
     email_match = re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", raw_text or "")
+    email_raw = email_match.group(0) if email_match else None
+    email_clean = _clean_email(email_raw)
     phone = _extract_phone(raw_text or "")
     linkedin_url, github_url, portfolio_url = _classify_urls(raw_text or "")
 
     return Profile(
         full_name=full_name,
-        email=email_match.group(0) if email_match else None,
+        email=email_clean,
         phone=phone,
         location=location,
         linkedin_url=linkedin_url,

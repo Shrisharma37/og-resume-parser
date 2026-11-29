@@ -55,6 +55,21 @@ COURSEWORK_LINE_START_RE = re.compile(
     re.IGNORECASE,
 )
 
+TABLE_HEADER_KEYWORDS = {
+    "year", "degree", "institute", "institution", "score", "marks", "percentage",
+    "board", "cgpa", "gpa", "passing", "passed", "duration", "qualification",
+    "stream", "branch", "specialization", "school", "college", "s.no", "serial",
+}
+
+
+def _is_table_header_line(line: str) -> bool:
+    tokens = set(re.findall(r"\b[a-zA-Z.]+\b", line.lower()))
+    matches = tokens & TABLE_HEADER_KEYWORDS
+    if len(matches) >= 2:
+        if not any(re.search(rf"\b{pat}\b", line, re.I) for pat in [r"b\.?tech", r"m\.?tech", "bachelor", "master", "high school", "senior secondary"]):
+            return True
+    return False
+
 
 @dataclass
 class EducationBlock:
@@ -189,6 +204,9 @@ def parse_education_blocks(education_text: str) -> List[EducationBlock]:
     current_block: Optional[EducationBlock] = None
 
     for line in lines:
+        if _is_table_header_line(line):
+            continue
+
         # Check for coursework / minor / specialization
         if COURSEWORK_LINE_START_RE.search(line):
             if current_block is None:

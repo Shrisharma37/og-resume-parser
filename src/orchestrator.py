@@ -22,6 +22,7 @@ from src.ai.patch_applier import apply_patches
 from src.ai.repair_planner import RepairPlanner
 from src.ai.repair_validator import RepairValidator
 from src.extractors.docx_extractor import extract_docx_data
+from src.extractors.image_extractor import SUPPORTED_IMAGE_EXTENSIONS, extract_image_data
 from src.extractors.pdf_extractor import extract_pdf_data
 from src.parsers.experience_parser import parse_experience_candidates
 from src.parsers.heuristic_parser import (
@@ -118,6 +119,8 @@ class ResumeParserOrchestrator:
             return extract_pdf_data(data_bytes, filename)
         elif ext == ".docx":
             return extract_docx_data(data_bytes, filename)
+        elif ext in SUPPORTED_IMAGE_EXTENSIONS:
+            return extract_image_data(data_bytes, filename)
         elif ext in (".txt", ".text") or not ext:
             text_content = data_bytes.decode("utf-8", errors="replace")
             return {

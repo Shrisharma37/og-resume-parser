@@ -143,7 +143,7 @@ def _extract_page_text_and_status(page: Any, page_num: int) -> Tuple[str, bool, 
 
     ocr_applied = False
     if is_scanned:
-        # Attempt selective per-page OCR if PyMuPDF OCR / Tesseract is available
+        # 1. Attempt selective per-page OCR via PyMuPDF native Tesseract interface
         try:
             tp = page.get_textpage_ocr(dpi=150, full=True)
             ocr_text = page.get_text(textpage=tp).strip()
@@ -152,7 +152,22 @@ def _extract_page_text_and_status(page: Any, page_num: int) -> Tuple[str, bool, 
                 ocr_applied = True
                 is_scanned = False  # Successfully recovered via OCR
         except Exception as ocr_err:
-            logger.debug("Selective OCR not available on page %d: %s", page_num, ocr_err)
+            logger.debug("PyMuPDF selective OCR not available on page %d: %s", page_num, ocr_err)
+
+        # 2. Secondary fallback: render page pixmap and OCR via pytesseract
+        if not ocr_applied:
+            try:
+                from src.extractors.image_extractor import extract_text_from_image, is_tesseract_available
+                if is_tesseract_available():
+                    pix = page.get_pixmap(dpi=150)
+                    img_bytes = pix.tobytes("png")
+                    pytes_text = extract_text_from_image(img_bytes, preprocess=True)
+                    if pytes_text and len(pytes_text.strip()) > len(page_text.strip()):
+                        page_text = re.sub(r"\(cid:\d+\)", "•", pytes_text)
+                        ocr_applied = True
+                        is_scanned = False
+            except Exception as pytes_err:
+                logger.debug("Pytesseract fallback not available on page %d: %s", page_num, pytes_err)
 
     return page_text, is_scanned, ocr_applied
 

@@ -9,3 +9,5 @@ python-dotenv>=1.0.0
 pymongo>=4.0.0
 dnspython>=2.0.0
 mongomock>=4.0.0
+pytesseract>=0.3.10
+pillow>=10.0.0

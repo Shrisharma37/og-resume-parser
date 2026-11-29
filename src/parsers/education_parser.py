@@ -22,6 +22,10 @@ _STRICT_ACRONYMS_SET = {"BE", "ME", "BS", "MS", "BA", "MA", "AA", "AS", "BSc", "
 _STRICT_DEGREE_RE = re.compile(
     r"\b(B\.?E\.?|M\.?E\.?|B\.?S\.?c?|M\.?S\.?c?|B\.?A\.?|M\.?A\.?|A\.?A\.?|A\.?S\.?)\b"
 )
+_SECONDARY_DEGREE_RE = re.compile(
+    r"\b(Class\s+(?:XII|X|12(?:th)?|10(?:th)?)|(?:Higher|Senior)\s+Secondary|Secondary\s+School|10\s*\+\s*2|HSC|SSC|Matriculation|Intermediate)\b",
+    re.IGNORECASE,
+)
 
 _COMPILED_DEGREE_PATTERNS: List[Pattern[str]] = [
     re.compile(rf"\b({pat})\b", re.IGNORECASE) for pat in DEGREE_KEYWORDS
@@ -120,6 +124,19 @@ def extract_degree_and_field(text: str) -> Tuple[Optional[str], Optional[str]]:
                 if in_match:
                     field = in_match.group(1).strip()
 
+    # 1c. Secondary and High School qualifications (e.g. 'Class 12', 'Class X', '10+2')
+    if not degree:
+        sec_match = _SECONDARY_DEGREE_RE.search(text)
+        if sec_match:
+            degree = sec_match.group(1).strip()
+            in_match = re.search(
+                rf"{re.escape(degree)}\s+(?:in|–|-)\s+([^,\n\(\)\|]+)", text, re.I
+            )
+            if in_match:
+                candidate_field = in_match.group(1).strip()
+                if not is_institution_line(candidate_field) and not extract_grade(candidate_field):
+                    field = candidate_field
+
     # 2. Fallback check for field of study keywords
     if not field and _FIELD_FALLBACK_RE is not None:
         field_match = _FIELD_FALLBACK_RE.search(text)
@@ -139,17 +156,20 @@ def is_institution_line(line: str) -> bool:
 
 
 def _extract_institution_from_segment(text: str) -> Optional[str]:
-    """Extracts institution name cleanly from a segmented text snippet."""
-    for segment in re.split(r"[,|–—;]", text):
-        clean_seg = segment.strip()
-        if is_institution_line(clean_seg):
-            # Avoid returning entire line if it contains degree or dates
-            deg, _ = extract_degree_and_field(clean_seg)
-            dates = parse_date_range(clean_seg)
+    """Extracts institution name cleanly from a segmented text snippet or multi-column table row."""
+    for segment in re.split(r"[,|–—;\t]|\s{2,}|\b(?:at|from)\b", text, flags=re.I):
+        clean_seg = segment.strip().strip(" ,|•-–")
+        if not clean_seg or len(clean_seg) < 3:
+            continue
+        clean_sub = re.sub(r"\(?\b(?:19|20)\d{2}.*$", "", clean_seg).strip().rstrip("()|-–,")
+        clean_sub = re.sub(r"\s+[0-9]{1,2}(?:\.[0-9]+)?%?\s*$", "", clean_sub).strip()
+        target = clean_sub if clean_sub and is_institution_line(clean_sub) else clean_seg
+        if is_institution_line(target):
+            deg, _ = extract_degree_and_field(target)
+            dates = parse_date_range(target)
             if not deg and not dates[0] and not dates[1]:
-                return clean_seg
-            # If segment has institution keyword, clean off date or grade tails
-            sub = re.sub(r"\b(?:19|20)\d{2}\b.*$", "", clean_seg).strip().rstrip("|-–,")
+                return target
+            sub = re.sub(r"\b(?:19|20)\d{2}\b.*$", "", target).strip().rstrip("|-–,")
             if sub and is_institution_line(sub):
                 return sub
     return None
@@ -174,6 +194,13 @@ def extract_grade(text: str) -> Optional[str]:
             if "%" in text and not val.endswith("%"):
                 val = f"{val}%"
             return val
+
+    # 3. Bare GPA / CGPA decimal (e.g. 7.8, 8.42, 9.1) in education table context
+    bare_gpa = re.search(r"\b([4-9]\.[0-9]{1,2}|10\.0)\b", text)
+    if bare_gpa:
+        return bare_gpa.group(1).strip()
+
+    return None
     return None
 
 

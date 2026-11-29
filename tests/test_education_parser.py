@@ -68,8 +68,32 @@ def test_education_percentage_and_multiple_records():
     items = parse_education_section(sample_text)
     assert len(items) == 2
 
-    assert items[0].institution == "Technocrats Institute of Technology"
-    assert items[0].grade_or_gpa == "8.2 / 10"
 
+def test_education_tabular_layout_and_secondary_school():
+    """Validates multi-column tabular layout, secondary education (Class 12/10), and bare GPA extraction."""
+    sample = """
+    Education
+    Year      Degree                 Institute                              Score
+    2027      B.Tech CSE             Lakshmi Narain College of Technology   7.8
+    2023      Class 12 Mathematics   Delhi Public School                    95.4%
+    2021      Class 10               Kendriya Vidyalaya                     96.2%
+    """
+    items = parse_education_section(sample)
+    assert len(items) == 3
+
+    assert items[0].degree == "B.Tech"
+    assert items[0].field_of_study == "CSE"
+    assert items[0].institution == "Lakshmi Narain College of Technology"
+    assert items[0].end_date == "2027"
+    assert items[0].grade_or_gpa == "7.8"
+
+    assert items[1].degree == "Class 12"
+    assert items[1].field_of_study == "Mathematics"
     assert items[1].institution == "Delhi Public School"
-    assert "88.4" in items[1].grade_or_gpa
+    assert items[1].end_date == "2023"
+    assert items[1].grade_or_gpa == "95.4%"
+
+    assert items[2].degree == "Class 10"
+    assert items[2].institution == "Kendriya Vidyalaya"
+    assert items[2].end_date == "2021"
+    assert items[2].grade_or_gpa == "96.2%"

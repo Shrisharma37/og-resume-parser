@@ -326,8 +326,16 @@ def parse_projects_candidates(
                 if _ROLE_KEYWORD_RE and _ROLE_KEYWORD_RE.fullmatch(part1):
                     current_candidate.role = part1
                 else:
-                    techs = [t.strip() for t in re.split(r"[,/]", part1) if t.strip()]
-                    current_candidate.technologies.extend(techs)
+                    part_skills = extract_skills(part1)
+                    has_skills = any(bool(b) for b in part_skills.values())
+                    is_tech_list = ("," in part1 or "/" in part1) and has_skills
+                    if is_tech_list:
+                        techs = [t.strip() for t in re.split(r"[,/]", part1) if t.strip()]
+                        current_candidate.technologies.extend(techs)
+                    else:
+                        current_candidate.name = f"{parts[0]} — {part1}"
+                        for b in part_skills.values():
+                            current_candidate.technologies.extend(b)
             last_was_bullet = False
         else:
             current_candidate.raw_lines.append(line)

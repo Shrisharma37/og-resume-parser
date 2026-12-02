@@ -7,10 +7,10 @@ requires exact evidence for critical entities, and fails safely on API/JSON erro
 
 from unittest.mock import MagicMock
 
-from src.ai.gemini_repair_client import (
+from src.ai.openai_repair_client import (
     EntityPatch,
     FieldPatch,
-    GeminiRepairClient,
+    OpenAIRepairClient,
     RepairResponse,
 )
 from src.ai.patch_applier import apply_patches
@@ -270,9 +270,10 @@ def test_rejects_invalid_calendar_date_and_contradiction_in_patch():
     assert "invalid calendar date" in errors[0]["reason"]
 
 
-def test_gemini_client_handles_auth_error_empty_response_and_no_api_key():
+def test_openai_client_handles_auth_error_empty_response_and_no_api_key(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     # 1. No API key configured -> fails gracefully
-    no_key_client = GeminiRepairClient(api_key=None, client=None)
+    no_key_client = OpenAIRepairClient(api_key=None, client=None)
     req = _base_request()
     res_no_key = no_key_client.repair(req)
     assert len(res_no_key.patches) == 0
@@ -281,19 +282,23 @@ def test_gemini_client_handles_auth_error_empty_response_and_no_api_key():
 
     # 2. Auth error (401/403) -> does not burn retries, fails safely
     mock_auth_fail = MagicMock()
-    mock_auth_fail.models.generate_content.side_effect = RuntimeError("401 API key not valid")
-    client_auth = GeminiRepairClient(client=mock_auth_fail)
+    mock_auth_fail.chat.completions.create.side_effect = RuntimeError("401 Incorrect API key provided")
+    client_auth = OpenAIRepairClient(client=mock_auth_fail)
     res_auth = client_auth.repair(req)
     assert len(res_auth.patches) == 0
-    assert mock_auth_fail.models.generate_content.call_count == 1
+    assert mock_auth_fail.chat.completions.create.call_count == 1
     assert "401" in (res_auth.unresolved[0].reason or "")
 
     # 3. Empty response -> fails safely
     mock_empty = MagicMock()
     empty_resp = MagicMock()
-    empty_resp.text = "   "
-    mock_empty.models.generate_content.return_value = empty_resp
-    client_empty = GeminiRepairClient(client=mock_empty)
+    empty_msg = MagicMock()
+    empty_msg.content = "   "
+    empty_choice = MagicMock()
+    empty_choice.message = empty_msg
+    empty_resp.choices = [empty_choice]
+    mock_empty.chat.completions.create.return_value = empty_resp
+    client_empty = OpenAIRepairClient(client=mock_empty)
     res_empty = client_empty.repair(req)
     assert len(res_empty.patches) == 0
     assert len(res_empty.unresolved) >= 1

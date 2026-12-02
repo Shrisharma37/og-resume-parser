@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 from src.adapters.legacy_resume_adapter import LegacyResumeAdapter
-from src.ai.gemini_repair_client import GeminiRepairClient
+from src.ai.openai_repair_client import OpenAIRepairClient
 from src.ai.patch_applier import apply_patches
 from src.ai.repair_planner import RepairPlanner
 from src.ai.repair_validator import RepairValidator
@@ -85,14 +85,15 @@ class ResumeParserOrchestrator:
 
     def __init__(
         self,
+        openai_api_key: Optional[str] = None,
         gemini_api_key: Optional[str] = None,
         default_mode: ProcessingMode = ProcessingMode.LOCAL_FAST,
-        repair_client: Optional[GeminiRepairClient] = None,
+        repair_client: Optional[OpenAIRepairClient] = None,
     ) -> None:
         self.default_mode = default_mode
-        self.gemini_api_key = gemini_api_key or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
-        self.llm_parser = ResumeLLMParser(api_key=self.gemini_api_key)
-        self.repair_client = repair_client or GeminiRepairClient(api_key=self.gemini_api_key)
+        self.openai_api_key = openai_api_key or gemini_api_key or os.getenv("OPENAI_API_KEY")
+        self.llm_parser = ResumeLLMParser(api_key=self.openai_api_key)
+        self.repair_client = repair_client or OpenAIRepairClient(api_key=self.openai_api_key)
 
     def extract_document_data(
         self, file_path_or_bytes: Union[str, Path, bytes], filename: str

@@ -10,10 +10,10 @@ Unit tests for Phase 4 selective AI repair engine:
 from unittest.mock import MagicMock
 import pytest
 
-from src.ai.gemini_repair_client import (
+from src.ai.openai_repair_client import (
     EntityPatch,
     FieldPatch,
-    GeminiRepairClient,
+    OpenAIRepairClient,
     RepairResponse,
     UnresolvedItem,
 )
@@ -124,14 +124,15 @@ def test_planner_does_not_trigger_for_valid_resume_with_zero_projects(clean_cano
 
 
 # =========================================================================
-# 2. Gemini Repair Client Tests
+# 2. OpenAI Repair Client Tests
 # =========================================================================
 
-def test_gemini_client_parses_valid_structured_output():
-    """Client parses structured RepairResponse JSON."""
-    mock_genai_client = MagicMock()
+def test_openai_client_parses_valid_structured_output():
+    """Client parses structured RepairResponse JSON from OpenAI chat completions."""
+    mock_openai_client = MagicMock()
     mock_response = MagicMock()
-    mock_response.text = """{
+    mock_msg = MagicMock()
+    mock_msg.content = """{
         "repair_id": "test_id_123",
         "patches": [
             {
@@ -152,9 +153,12 @@ def test_gemini_client_parses_valid_structured_output():
         ],
         "unresolved": []
     }"""
-    mock_genai_client.models.generate_content.return_value = mock_response
+    mock_choice = MagicMock()
+    mock_choice.message = mock_msg
+    mock_response.choices = [mock_choice]
+    mock_openai_client.chat.completions.create.return_value = mock_response
 
-    client = GeminiRepairClient(client=mock_genai_client)
+    client = OpenAIRepairClient(client=mock_openai_client)
     req = RepairRequest(
         repair_id="test_id_123",
         targets=[RepairTarget(entity_type="profile", fields=["location"], reason="missing")],
@@ -168,14 +172,18 @@ def test_gemini_client_parses_valid_structured_output():
     assert resp.patches[0].fields[0].value == "Bangalore, India"
 
 
-def test_gemini_client_retries_invalid_json_then_fails_safely():
+def test_openai_client_retries_invalid_json_then_fails_safely():
     """Client retries up to 2 times on malformed JSON and returns empty patches safely."""
-    mock_genai_client = MagicMock()
+    mock_openai_client = MagicMock()
     mock_response = MagicMock()
-    mock_response.text = "INVALID_NOT_JSON"
-    mock_genai_client.models.generate_content.return_value = mock_response
+    mock_msg = MagicMock()
+    mock_msg.content = "INVALID_NOT_JSON"
+    mock_choice = MagicMock()
+    mock_choice.message = mock_msg
+    mock_response.choices = [mock_choice]
+    mock_openai_client.chat.completions.create.return_value = mock_response
 
-    client = GeminiRepairClient(client=mock_genai_client)
+    client = OpenAIRepairClient(client=mock_openai_client)
     req = RepairRequest(
         repair_id="retry_test_456",
         targets=[RepairTarget(entity_type="profile", fields=["location"], reason="missing")],
@@ -186,7 +194,7 @@ def test_gemini_client_retries_invalid_json_then_fails_safely():
     assert resp.repair_id == "retry_test_456"
     assert len(resp.patches) == 0
     assert len(resp.unresolved) >= 1
-    assert mock_genai_client.models.generate_content.call_count == 3  # Initial + 2 retries
+    assert mock_openai_client.chat.completions.create.call_count == 3  # Initial + 2 retries
 
 
 # =========================================================================

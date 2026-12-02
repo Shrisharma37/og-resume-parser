@@ -2,7 +2,7 @@
 
 An enterprise-grade, high-speed **Hybrid Resume Parsing & Candidate Intelligence Platform**. Ingests unstructured PDF, DOCX, and text resumes, performs two-column layout-aware reconstruction with selective per-page OCR fallback, resolves multi-resume candidate identities, and outputs strictly validated JSON conforming to Schema 2.0.
 
-Built with Python 3.13, PyMuPDF, Pydantic v2, Google GenAI (`gemini-2.5-flash`), MongoDB, and Streamlit.
+Built with Python 3.13, PyMuPDF, Pydantic v2, OpenAI (`gpt-4o-mini`), MongoDB, and Streamlit.
 
 ---
 
@@ -36,7 +36,7 @@ Rather than passing monolithic multi-page documents to an LLM (which is slow, co
                      ▼                                               ▼
          [ High-Confidence Path ]                       [ Selective AI Repair ]
              (Deterministic)                             • Bounded context (≤2000 chars)
-                     │                                   • Gemini structured JSON patch
+                     │                                   • OpenAI structured JSON patch
                      │                                   • 7-Tier Validator (≥0.70 conf,
                      │                                     verbatim evidence overlap,
                      │                                     chronology sanity check)
@@ -118,7 +118,8 @@ og-resume-parser/
 │   │
 │   └── ai/
 │       ├── repair_planner.py       # Bounded repair target identification
-│       ├── gemini_repair_client.py # Structured Gemini repair API client
+│       ├── openai_repair_client.py # Structured OpenAI repair API client
+│       ├── gemini_repair_client.py # Backward-compatible shim -> openai_repair_client.py
 │       ├── repair_validator.py     # 7-tier validation filter
 │       └── patch_applier.py        # Atomic telemetry & patch application
 │
@@ -259,5 +260,5 @@ pytest -v
 ## 🔒 Security & Privacy
 
 - **Zero Secret Exposure**: `.env` and connection credentials are automatically excluded from version control via `.gitignore`.
-- **Bounded LLM Ingestion**: Selective repair sends only unresolved text snippets ($\le 2000$ chars) to Gemini, minimizing data egress and token footprint.
+- **Bounded LLM Ingestion**: Selective repair sends only unresolved text snippets ($\le 2000$ chars) to OpenAI, minimizing data egress and token footprint.
 - **Audited Migrations**: Database mutations are gated behind explicit verification and idempotent dry-run simulation checks.

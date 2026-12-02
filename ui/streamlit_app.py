@@ -83,12 +83,12 @@ st.title("📄 Smart AI Resume Parser")
 st.caption("Upload any PDF or DOCX resume to extract structured data into standard JSON format.")
 
 # API Key check (fallback input in expander if not found in environment)
-api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+api_key = os.getenv("OPENAI_API_KEY")
 if not api_key:
-    with st.expander("⚙️ Gemini API Configuration", expanded=True):
-        user_key = st.text_input("Enter Gemini API Key", type="password", help="Enter your Gemini API key if not configured in environment variables.")
+    with st.expander("⚙️ OpenAI API Configuration", expanded=True):
+        user_key = st.text_input("Enter OpenAI API Key", type="password", help="Enter your OpenAI API key if not configured in environment variables (e.g. Render OPENAI_API_KEY).")
         if user_key:
-            os.environ["GEMINI_API_KEY"] = user_key
+            os.environ["OPENAI_API_KEY"] = user_key
             api_key = user_key
             st.session_state.pop("orchestrator", None)
             st.rerun()

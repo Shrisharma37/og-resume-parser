@@ -6,11 +6,12 @@ recording telemetry in metadata.ai_repairs, and setting metadata.ai_used.
 
 from __future__ import annotations
 
+import os
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from pydantic import HttpUrl
 
-from src.ai.gemini_repair_client import EntityPatch, RepairResponse
+from src.ai.openai_repair_client import DEFAULT_OPENAI_MODEL, EntityPatch, RepairResponse
 from src.ai.repair_planner import RepairRequest
 from src.domain_models import CanonicalResume, Education, Experience, Grade, Project, Skill, SkillEvidence
 
@@ -202,7 +203,7 @@ def apply_patches(
 
     repair_record = {
         "repair_id": repair_response.repair_id,
-        "model": "gemini-2.5-flash",
+        "model": getattr(repair_response, "model_name", None) or os.getenv("OPENAI_MODEL", DEFAULT_OPENAI_MODEL),
         "triggered_at": datetime.now(timezone.utc).isoformat(),
         "targets": [t.model_dump() for t in repair_request.targets],
         "accepted_fields": accepted_fields_log,

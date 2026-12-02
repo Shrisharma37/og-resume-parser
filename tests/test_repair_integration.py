@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 import mongomock
 import pytest
 
-from src.ai.gemini_repair_client import GeminiRepairClient
+from src.ai.openai_repair_client import OpenAIRepairClient
 from src.database import MongoDBClient
 from src.orchestrator import ProcessingMode, ResumeParserOrchestrator
 from src.schemas import CURRENT_SCHEMA_VERSION, ResumeOutput
@@ -83,11 +83,16 @@ def test_full_pipeline_round_trip_with_repair_and_mongomock():
         ],
         "unresolved": []
     }"""
-    mock_client.models.generate_content.return_value = mock_response
+    mock_msg = MagicMock()
+    mock_msg.content = mock_response.text
+    mock_choice = MagicMock()
+    mock_choice.message = mock_msg
+    mock_response.choices = [mock_choice]
+    mock_client.chat.completions.create.return_value = mock_response
 
-    repair_client = GeminiRepairClient(client=mock_client)
+    repair_client = OpenAIRepairClient(client=mock_client)
     orchestrator = ResumeParserOrchestrator(
-        gemini_api_key="mock_key",
+        openai_api_key="mock_key",
         default_mode=ProcessingMode.HYBRID_ACCURATE,
         repair_client=repair_client,
     )

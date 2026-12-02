@@ -1,4 +1,3 @@
-import json
 import logging
 import os
 import time
@@ -14,13 +13,13 @@ logger = logging.getLogger(__name__)
 load_dotenv()
 
 try:
-    from google import genai
-    from google.genai import types
-    GENAI_AVAILABLE = True
+    from openai import OpenAI
+    OPENAI_AVAILABLE = True
 except ImportError:
-    genai = None
-    types = None
-    GENAI_AVAILABLE = False
+    OpenAI = None  # type: ignore
+    OPENAI_AVAILABLE = False
+
+DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 
 
 class HybridAIOutput(BaseModel):
@@ -43,16 +42,31 @@ class TargetedAIOutput(BaseModel):
 
 
 class ResumeLLMParser:
-    def __init__(self, api_key: Optional[str] = None):
-        self.api_key = api_key or os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
-        if GENAI_AVAILABLE and self.api_key and genai:
-            self.client = genai.Client(api_key=self.api_key)
+    def __init__(self, api_key: Optional[str] = None, model_name: Optional[str] = None):
+        self.api_key = api_key or os.getenv("OPENAI_API_KEY")
+        self.model_name = model_name or os.getenv("OPENAI_MODEL") or DEFAULT_OPENAI_MODEL
+        if OPENAI_AVAILABLE and self.api_key and OpenAI is not None:
+            self.client = OpenAI(api_key=self.api_key)
         else:
             self.client = None
-        self.model_name = "gemini-2.5-flash"
 
     def is_available(self) -> bool:
         return self.client is not None
+
+    def _call_json_completion(self, prompt: str, temperature: float = 0.1) -> str:
+        response = self.client.chat.completions.create(
+            model=self.model_name,
+            messages=[
+                {
+                    "role": "system",
+                    "content": "You are a precise resume parsing assistant. Return ONLY valid JSON.",
+                },
+                {"role": "user", "content": prompt},
+            ],
+            response_format={"type": "json_object"},
+            temperature=temperature,
+        )
+        return response.choices[0].message.content or ""
 
     def parse_hybrid_entities(
         self,
@@ -67,7 +81,7 @@ class ResumeLLMParser:
         from the profile header text.
         """
         if not self.client:
-            raise ValueError("Gemini client is not initialized. Please provide a GEMINI_API_KEY.")
+            raise ValueError("OpenAI client is not initialized. Please provide an OPENAI_API_KEY.")
 
         fields_guidance = ""
         if missing_profile_fields:
@@ -77,17 +91,17 @@ class ResumeLLMParser:
             )
 
         prompt = f"""You are a high-speed resume entity extraction engine.
-Extract structured entities strictly from the provided text blocks below.
+Extract structured entities strictly from the provided text blocks below into JSON.
 {fields_guidance}
 
 Extraction Schema:
-- linkedin_url: Candidate's LinkedIn profile full URL (e.g. https://linkedin.com/in/...). If only username is written, convert to full URL.
-- github_url: Candidate's GitHub profile full URL (e.g. https://github.com/...). If only username is written, convert to full URL.
+- linkedin_url: Candidate's LinkedIn profile full URL (e.g. https://linkedin.com/in/...).
+- github_url: Candidate's GitHub profile full URL (e.g. https://github.com/...).
 - portfolio_url: Candidate's personal portfolio or website URL
 - summary: Professional bio, career objective, or summary paragraph
 - full_name: Candidate's full name
 - location: Candidate's location (City, State, Country)
-- phone: Candidate's phone number if and ONLY if explicitly written in the header. If no phone number is provided, return null. Do NOT extract roll numbers, dates, or other numbers as a phone number.
+- phone: Candidate's phone number if and ONLY if explicitly written in the header.
 - projects: list of {{ title, role, description, technologies: [], link }}
 - experience: list of {{ company, role, experience_type, start_date, end_date, description, technologies: [] }}
 
@@ -104,16 +118,8 @@ Extraction Schema:
         max_retries = 2
         for attempt in range(max_retries):
             try:
-                response = self.client.models.generate_content(
-                    model=self.model_name,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        response_schema=HybridAIOutput,
-                        temperature=0.1,
-                    ),
-                )
-                return HybridAIOutput.model_validate_json(response.text)
+                raw_json = self._call_json_completion(prompt, temperature=0.1)
+                return HybridAIOutput.model_validate_json(raw_json)
             except Exception as e:
                 if attempt < max_retries - 1:
                     time.sleep(1.5)
@@ -128,7 +134,7 @@ Extraction Schema:
 
     def parse_resume_full(self, resume_text: str, metadata_defaults: dict) -> ResumeOutput:
         if not self.client:
-            raise ValueError("Gemini client is not initialized. Please provide a GEMINI_API_KEY.")
+            raise ValueError("OpenAI client is not initialized. Please provide an OPENAI_API_KEY.")
 
         prompt = f"""You are an expert resume parsing engine.
 Analyze the raw resume text below and extract all entities strictly into the specified JSON format.
@@ -156,17 +162,8 @@ JSON Schema requirements:
 {resume_text}
 """
 
-        response = self.client.models.generate_content(
-            model=self.model_name,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=ResumeOutput,
-                temperature=0.1,
-            ),
-        )
-
-        return ResumeOutput.model_validate_json(response.text)
+        raw_json = self._call_json_completion(prompt, temperature=0.1)
+        return ResumeOutput.model_validate_json(raw_json)
 
     def parse_targeted_sections(self, targeted_payload: Dict[str, str]) -> Dict[str, Any]:
         if not self.client:
@@ -181,7 +178,7 @@ Return a valid JSON object matching this schema:
     {{
       "company": "Company Name",
       "role": "Job Title",
-      "experience_type": "full_time | internship | part_time | contract | freelance | volunteer",
+      "experience_type": "full_time | internship | virtual_internship | part_time | contract | freelance | volunteer",
       "start_date": "YYYY-MM or YYYY or null",
       "end_date": "YYYY-MM or YYYY or Present or null",
       "description": "Concise bullet summary string",
@@ -214,16 +211,8 @@ Return a valid JSON object matching this schema:
 Only return pure JSON. Do not fabricate or invent facts not present in the text.
 """
         try:
-            response = self.client.models.generate_content(
-                model=self.model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    response_schema=TargetedAIOutput,
-                    temperature=0.1,
-                ),
-            )
-            validated = TargetedAIOutput.model_validate_json(response.text)
+            raw_json = self._call_json_completion(prompt, temperature=0.1)
+            validated = TargetedAIOutput.model_validate_json(raw_json)
             return validated.model_dump()
         except Exception as e:
             logger.error(f"Error in parse_targeted_sections: {e}")

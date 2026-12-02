@@ -250,7 +250,7 @@ def test_orchestrator_summary_and_quality_ai_trigger():
     )
 
     orchestrator = ResumeParserOrchestrator(
-        gemini_api_key="mock_key", default_mode=ProcessingMode.HYBRID_ACCURATE
+        openai_api_key="mock_key", default_mode=ProcessingMode.HYBRID_ACCURATE
     )
     mock_llm = MagicMock()
     mock_llm.is_available.return_value = True

@@ -23,7 +23,7 @@ def sample_profile():
 
 def test_local_fast_mode_never_invokes_llm():
     orchestrator = ResumeParserOrchestrator(
-        gemini_api_key="mock_key", default_mode=ProcessingMode.LOCAL_FAST
+        openai_api_key="mock_key", default_mode=ProcessingMode.LOCAL_FAST
     )
     mock_llm = MagicMock()
     mock_llm.is_available.return_value = True
@@ -54,7 +54,7 @@ def test_missing_optional_profile_fields_do_not_trigger_ai():
     Ensure missing phone, github, or linkedin never triggers an LLM call.
     """
     orchestrator = ResumeParserOrchestrator(
-        gemini_api_key="mock_key", default_mode=ProcessingMode.HYBRID_ACCURATE
+        openai_api_key="mock_key", default_mode=ProcessingMode.HYBRID_ACCURATE
     )
     mock_llm = MagicMock()
     mock_llm.is_available.return_value = True
@@ -79,7 +79,7 @@ def test_hybrid_mode_triggers_only_on_unparsed_experience():
     AI is triggered only if raw text has an experience section that local heuristics could not parse.
     """
     orchestrator = ResumeParserOrchestrator(
-        gemini_api_key="mock_key", default_mode=ProcessingMode.HYBRID_ACCURATE
+        openai_api_key="mock_key", default_mode=ProcessingMode.HYBRID_ACCURATE
     )
     mock_llm = MagicMock()
     mock_llm.is_available.return_value = True

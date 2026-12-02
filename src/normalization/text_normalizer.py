@@ -35,7 +35,7 @@ _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffd]")
 _NBSP_RE = re.compile(r"[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]")
 
 # Decorative bullet glyphs to standardize to clean bullet prefix
-_WEIRD_BULLET_RE = re.compile(r"(?m)^\s*(?:[\u25aa\u25ab\u25e6\u25cf\u27a2\u27a4\u2756\u25b8\u25ba\uf0b7\uf0a7\uf0d8]|\(cid:\d+\))\s*")
+_WEIRD_BULLET_RE = re.compile(r"(?m)^\s*(?:[\u00b7\u25aa\u25ab\u25e6\u25cf\u27a2\u27a4\u2756\u25b8\u25ba\uf0b7\uf0a7\uf0d8]|\(cid:\d+\))\s*")
 _CID_INLINE_RE = re.compile(r"\(cid:\d+\)")
 
 # Smart quotes & punctuation consistency

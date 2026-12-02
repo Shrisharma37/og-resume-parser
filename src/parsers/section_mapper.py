@@ -191,6 +191,10 @@ def split_into_sections(raw_text: str) -> Dict[str, str]:
     current_section = "profile"
 
     for line in lines:
+        if re.fullmatch(r"\s*embedded\s+links\s*:\s*", line, re.IGNORECASE):
+            current_section = "embedded_links"
+            sections.setdefault(current_section, [])
+            continue
         header_key = _match_section_header(line, current_section=current_section)
         if header_key:
             current_section = header_key

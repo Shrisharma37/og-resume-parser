@@ -38,7 +38,7 @@ _FIELDS_OF_STUDY: List[str] = sorted(
 )
 _FIELD_FALLBACK_RE: Optional[Pattern[str]] = (
     re.compile(
-        r"\b(?:" + "|".join(re.escape(f) for f in _FIELDS_OF_STUDY) + r")\b",
+        r"(?<!\w)(?:" + "|".join(re.escape(f) for f in _FIELDS_OF_STUDY) + r")(?!\w)",
         re.IGNORECASE,
     )
     if _FIELDS_OF_STUDY
@@ -162,7 +162,11 @@ def _extract_institution_from_segment(text: str) -> Optional[str]:
         if not clean_seg or len(clean_seg) < 3:
             continue
         clean_sub = re.sub(r"\(?\b(?:19|20)\d{2}.*$", "", clean_seg).strip().rstrip("()|-–,")
-        clean_sub = re.sub(r"\s+[0-9]{1,2}(?:\.[0-9]+)?%?\s*$", "", clean_sub).strip()
+        clean_sub = re.sub(
+            r"\s+[0-9]{1,2}(?:\.[0-9]+)?(?:\s*/\s*[0-9]{1,2}(?:\.[0-9]+)?)?%?\s*$",
+            "",
+            clean_sub,
+        ).strip()
         target = clean_sub if clean_sub and is_institution_line(clean_sub) else clean_seg
         if is_institution_line(target):
             deg, fld = extract_degree_and_field(target)
@@ -173,11 +177,15 @@ def _extract_institution_from_segment(text: str) -> Optional[str]:
             # Strip leading years, degree, and field tokens from flattened table rows
             sub = re.sub(r"^\s*\b(?:19|20)\d{2}\b\s*", "", target)
             if deg:
-                sub = re.sub(rf"\b{re.escape(deg)}\b", "", sub, count=1, flags=re.I)
+                sub = re.sub(rf"(?<!\w){re.escape(deg)}(?!\w)", "", sub, count=1, flags=re.I)
             if fld:
-                sub = re.sub(rf"\b{re.escape(fld)}\b", "", sub, count=1, flags=re.I)
+                sub = re.sub(rf"(?<!\w){re.escape(fld)}(?!\w)", "", sub, count=1, flags=re.I)
             sub = re.sub(r"\b(?:19|20)\d{2}\b.*$", "", sub)
-            sub = re.sub(r"\s+[0-9]{1,2}(?:\.[0-9]+)?%?\s*$", "", sub).strip(" |–,-()")
+            sub = re.sub(
+                r"\s+[0-9]{1,2}(?:\.[0-9]+)?(?:\s*/\s*[0-9]{1,2}(?:\.[0-9]+)?)?%?\s*$",
+                "",
+                sub,
+            ).strip(" |–,-()")
             if sub and is_institution_line(sub):
                 sub_deg, _ = extract_degree_and_field(sub)
                 if not sub_deg:

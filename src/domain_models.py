@@ -142,6 +142,7 @@ class Education(BaseModel):
 
 
 ExperienceType = Literal[
+    "virtual_internship",
     "internship",
     "volunteer",
     "freelance",

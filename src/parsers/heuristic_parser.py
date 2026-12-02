@@ -21,10 +21,10 @@ _LOC_KB = _PROFILE_KB.get("location_patterns", {})
 _SOCIAL_KB = _PROFILE_KB.get("social_and_portfolio_rules", {})
 
 PHONE_PATTERNS = [
-    re.compile(r"(?:\+\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b"),
-    re.compile(r"(?:\+?91[-.\s]?)?[6-9]\d{4}[-.\s]?\d{5}\b"),
-    re.compile(r"\b[6-9]\d{9}\b"),
-    re.compile(r"\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b"),
+    re.compile(r"(?:\+?91[-.\s]?)?[6-9]\d{4}[-.\s]?\d{5}(?=\D|$)"),
+    re.compile(r"(?:\+\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}(?=\D|$)"),
+    re.compile(r"(?<!\d)[6-9]\d{9}(?=\D|$)"),
+    re.compile(r"(?<!\d)\d{3}[-.\s]\d{3}[-.\s]\d{4}(?=\D|$)"),
 ]
 
 YEAR_RANGE_RE = re.compile(r"\b(?:19|20)\d{2}\s*[-–—/]\s*(?:19|20|\d{2})\d{2}\b")
@@ -100,9 +100,20 @@ def _extract_phone(text: str) -> Optional[str]:
     return None
 
 
+_SECTION_HEADER_WORDS = {
+    "summary", "objective", "career objective", "professional summary",
+    "education", "academics", "academic background", "qualifications",
+    "experience", "work experience", "professional experience", "employment",
+    "projects", "key projects", "academic projects", "personal projects",
+    "skills", "technical skills", "core competencies", "technologies",
+    "certifications", "certificates", "achievements", "awards", "honors",
+    "publications", "languages", "volunteering", "interests", "hobbies",
+}
+
+
 def _is_non_name_line(line: str) -> bool:
-    lower = line.lower().strip()
-    if lower in _NON_NAME_SET:
+    lower = line.lower().strip().rstrip(":")
+    if lower in _NON_NAME_SET or lower in _SECTION_HEADER_WORDS:
         return True
     tokens = set(re.findall(r"\b[a-zA-Z.]+\b", lower))
     if tokens & _INSTITUTION_NAME_KEYWORDS:
@@ -111,7 +122,7 @@ def _is_non_name_line(line: str) -> bool:
         return True
     # Reject headline phrases like "Senior Software Engineer | Python" or "Open to Work"
     parts = [p.strip().lower() for p in re.split(r"[|,•/]", line) if p.strip()]
-    if parts and all(p in _NON_NAME_SET for p in parts):
+    if parts and all(p in _NON_NAME_SET or p in _SECTION_HEADER_WORDS for p in parts):
         return True
     for kw in ("curriculum vitae", "open to work", "seeking ", "email:", "phone:", "location:", "address:"):
         if kw in lower:
@@ -144,23 +155,70 @@ def _clean_email(email: Optional[str]) -> Optional[str]:
     return cleaned.lower()
 
 
+def _normalize_person_name_case(name: str) -> str:
+    """Converts ALL-CAPS or messy-spaced person names into clean Title Case while preserving mixed case."""
+    cleaned = re.sub(r"\s+", " ", name.strip())
+    if cleaned.isupper():
+        return " ".join(w.capitalize() for w in cleaned.split())
+    return cleaned
+
+
+def _extract_name_from_mixed_line(line: str) -> Optional[str]:
+    """
+    Recovers a candidate name when PDF layout glues phone numbers, icons (#), or emails
+    onto the name line (e.g., '+91 8878200488MOKSH GUPTA # mokshguptakatni@gmail.com').
+    """
+    stripped = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\S*", " ", line)
+    stripped = re.sub(r"https?://\S+|www\.\S+", " ", stripped, flags=re.IGNORECASE)
+    stripped = re.sub(r"(?:\+?\d{1,3}[-.\s]?)?\(?\d{2,5}\)?[-.\s]?\d{3,5}[-.\s]?\d{4,6}", " ", stripped)
+    for seg in re.split(r"[#|•·/]", stripped):
+        cand = re.sub(r"[^A-Za-z.\s'-]", " ", seg).strip()
+        cand = re.sub(r"\s+", " ", cand)
+        if not cand or len(cand) < 3 or len(cand) > 45:
+            continue
+        words = cand.split()
+        if not (2 <= len(words) <= 4):
+            continue
+        if _is_non_name_line(cand):
+            continue
+        if all(re.fullmatch(r"[A-Za-z][A-Za-z.'-]*", w) for w in words):
+            return _normalize_person_name_case(cand)
+    return None
+
+
 def _extract_name(header: str) -> Optional[str]:
-    """Extracts candidate name by avoiding generic header titles, role headlines, and contact lines."""
+    """Extracts candidate name by avoiding generic header titles, role headlines, institutions, and contact lines."""
     lines = [line.strip() for line in header.splitlines() if line.strip()]
     for line in lines:
         lower = line.lower()
-        if _is_non_name_line(line):
+        if lower.rstrip(":") in _SECTION_HEADER_WORDS:
+            break  # Do not scan past top profile header into section bodies
+        if _is_non_name_line(line) and "@" not in line and not any(ch.isdigit() for ch in line):
             continue
-        if "@" in line or "http" in lower or "www." in lower or "linkedin" in lower or "github" in lower:
+        if "@" in line or "http" in lower or "www." in lower or "linkedin" in lower or "github" in lower or len(re.findall(r"\d", line)) > 2:
+            recovered = _extract_name_from_mixed_line(line)
+            if recovered:
+                return recovered
+            continue
+        if _is_non_name_line(line):
             continue
         if len(line) < 2 or len(line) > 50:
             continue
-        if len(re.findall(r"\d", line)) > 2:
-            continue
         if len(line.split()) > 5:
             continue
-        return line
-    return lines[0] if lines else None
+        return _normalize_person_name_case(line)
+
+    # Secondary pass across initial lines without hard section-word stop
+    for line in lines[:8]:
+        if line.lower().rstrip(":") in _SECTION_HEADER_WORDS:
+            break
+        if _is_non_name_line(line) and "@" not in line and not any(ch.isdigit() for ch in line):
+            continue
+        recovered = _extract_name_from_mixed_line(line)
+        if recovered:
+            return recovered
+
+    return None
 
 
 def _extract_location(header: str) -> Optional[str]:
@@ -284,14 +342,23 @@ def extract_profile(raw_text: str, header_text: Optional[str] = None) -> Profile
 
 
 def extract_list_items(text: str) -> List[str]:
-    """Extracts list-based items such as certifications or achievements."""
+    """
+    Extracts list-based items such as certifications or achievements,
+    filtering out embedded hyperlinks, mailto addresses, and link headers.
+    """
     if not text:
         return []
     items = []
     for line in text.splitlines():
-        clean = re.sub(r"^([•\-\*▪\u2022\u2013\u2014]|\(cid:\d+\)|[\d\.)\s])+", "", line).strip()
-        if clean:
-            items.append(clean)
+        clean = re.sub(r"^([•·\-\*▪\u2022\u2013\u2014]|\(cid:\d+\)|[\d\.)\s])+", "", line).strip()
+        if not clean:
+            continue
+        low = clean.lower()
+        if low.startswith(("embedded links", "links:", "http://", "https://", "mailto:", "www.")):
+            continue
+        if re.fullmatch(r"(?:https?://|mailto:|www\.)\S+", clean, re.IGNORECASE):
+            continue
+        items.append(clean)
     return items
 
 

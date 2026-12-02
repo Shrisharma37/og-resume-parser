@@ -123,6 +123,9 @@ class Metadata(BaseModel):
     validation_summary: Optional[Dict[str, Any]] = None
     provenance: Optional[List[Dict[str, Any]]] = None
     normalization_stats: Optional[Dict[str, Any]] = None
+    normalization_report: Optional[Dict[str, Any]] = None
+    semantic_validation_report: Optional[Dict[str, Any]] = None
+    confidence_breakdown: Optional[Dict[str, Any]] = None
 
 class ResumeOutput(BaseModel):
     model_config = ConfigDict(extra="ignore")

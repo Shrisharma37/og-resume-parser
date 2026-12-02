@@ -24,7 +24,7 @@ COMMON_ROLE_KEYWORDS: Set[str] = {k.lower() for k in _EXP_KB.get("role_keywords"
 ORG_INDICATORS: Set[str] = {k.lower() for k in _EXP_KB.get("org_indicators", [])}
 _EXP_TYPE_RULES: Dict[str, List[str]] = _EXP_KB.get("experience_type_keywords", {})
 
-BULLET_RE = re.compile(r"^\s*([•\-\*▪\u2022\u2013\u2014]|\(cid:\d+\)|\d+[\.\)])\s*")
+BULLET_RE = re.compile(r"^\s*([•·\-\*▪\u2022\u2013\u2014]|\(cid:\d+\)|\d+[\.\)])\s*")
 _TECH_LINE_RE = re.compile(
     r"^(?:tech(?:nologies)?(?:\s+used)?|tech\s+stack|tools(?:\s+used)?|stack|environment)\s*[:\-–|]\s*(.+)$",
     re.IGNORECASE,
@@ -32,6 +32,7 @@ _TECH_LINE_RE = re.compile(
 
 # Classification precedence per knowledge base specification
 _EXP_TYPE_PRECEDENCE = [
+    "virtual_internship",
     "internship",
     "volunteer",
     "freelance",
@@ -106,6 +107,7 @@ def _split_compound_header(line: str) -> Tuple[Optional[str], Optional[str], Opt
     """Disambiguates single-line headers like 'Senior Engineer | Google | Mountain View, CA'."""
     delimiters = [" | ", " - ", " – ", " — ", " // ", " at "]
     parts = None
+    split_on_comma = False
 
     for d in delimiters:
         if d in line:
@@ -114,6 +116,7 @@ def _split_compound_header(line: str) -> Tuple[Optional[str], Optional[str], Opt
 
     if not parts:
         parts = [p.strip() for p in line.split(",") if p.strip()]
+        split_on_comma = len(parts) > 1
 
     if not parts:
         return None, None, None
@@ -128,7 +131,11 @@ def _split_compound_header(line: str) -> Tuple[Optional[str], Optional[str], Opt
             company = text
     elif len(parts) == 2:
         p0, p1 = parts[0], parts[1]
-        if _is_probable_role(p0) and not _is_probable_role(p1):
+        if split_on_comma and not _is_probable_role(p0) and not _is_probable_role(p1):
+            # Organization name with comma (e.g., "Acmegrade × Mood Indigo, IIT Bombay")
+            if len(line.split()) <= 7 and not line.endswith("."):
+                company = line.strip()
+        elif _is_probable_role(p0) and not _is_probable_role(p1):
             role, company = p0, p1
         elif _is_probable_company(p0) or not _is_probable_role(p0):
             company, role = p0, p1

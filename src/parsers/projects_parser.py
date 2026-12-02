@@ -41,7 +41,7 @@ _ROLE_KEYWORD_RE = (
 _LINK_DOMAINS = tuple(d.lower() for d in _PROJ_KB.get("project_link_domains", []))
 _URL_RE = re.compile(r"https?://[^\s,;)\]>\"']+", re.IGNORECASE)
 
-BULLET_RE = re.compile(r"^\s*([•\-\*▪\u2022\u2013\u2014]|\(cid:\d+\)|\d+[\.\)])\s*")
+BULLET_RE = re.compile(r"^\s*([•·\-\*▪\u2022\u2013\u2014]|\(cid:\d+\)|\d+[\.\)])\s*")
 
 _GENERIC_TITLES: Set[str] = {
     "untitled project",
@@ -120,14 +120,33 @@ def _extract_project_link(text: str) -> Optional[str]:
     return None
 
 
+_NON_TOOL_CONCEPTS: Set[str] = {
+    "user experience",
+    "ui/ux",
+    "artificial intelligence",
+    "machine learning",
+    "deep learning",
+    "natural language processing",
+    "computer vision",
+    "retrieval-augmented generation",
+    "generative ai",
+    "prompt engineering",
+    "reinforcement learning",
+    "scalability",
+    "problem solving",
+    "security",
+    "performance",
+}
+
+
 def _enrich_project_technologies(proj: Project) -> List[str]:
-    """Merge explicit stack technologies with skills detected in title and description."""
+    """Merge explicit stack technologies with named tools detected in title and description."""
     ordered: List[str] = []
     seen = set()
 
     for t in proj.technologies:
         clean = t.strip()
-        if clean and clean.lower() not in seen:
+        if clean and clean.lower() not in seen and clean.lower() not in _NON_TOOL_CONCEPTS:
             seen.add(clean.lower())
             ordered.append(clean)
 
@@ -139,7 +158,7 @@ def _enrich_project_technologies(proj: Project) -> List[str]:
         skills_map = extract_skills(search_text)
         for bucket in skills_map.values():
             for skill in bucket:
-                if skill.lower() not in seen:
+                if skill.lower() not in seen and skill.lower() not in _NON_TOOL_CONCEPTS:
                     seen.add(skill.lower())
                     ordered.append(skill)
 
@@ -149,7 +168,7 @@ def _enrich_project_technologies(proj: Project) -> List[str]:
 def _looks_like_project_header(line: str) -> bool:
     if line.endswith(".") or len(line.split()) > 8:
         return False
-    if any(sep in line for sep in (" | ", " – ", " — ")) and len(line) <= 90:
+    if any(sep in line for sep in (" | ", " – ", " — ", " · ")) and len(line) <= 90:
         return True
     if " - " in line and len(line.split()) <= 8:
         return True
@@ -311,7 +330,7 @@ def parse_projects_candidates(
             if current_candidate:
                 raw_candidates.append(current_candidate)
 
-            parts = [p.strip() for p in re.split(r" \| | - | – | — ", line) if p.strip()]
+            parts = [p.strip() for p in re.split(r" \| | - | – | — | · ", line) if p.strip()]
             proj_name = parts[0]
             if line_link:
                 proj_name = _URL_RE.sub("", proj_name).strip(" ,|-/:") or parts[0]

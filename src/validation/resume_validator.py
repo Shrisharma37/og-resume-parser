@@ -75,6 +75,9 @@ class FieldProvenance(BaseModel):
     evidence_strength: Literal["exact", "normalized", "contextual", "none"] = "none"
 
 
+FieldState = Literal["VALID", "MISSING", "INVALID", "AMBIGUOUS", "NEEDS_REVIEW"]
+
+
 class ValidationReport(BaseModel):
     is_structurally_valid: bool = True
     is_valid: bool = True
@@ -82,6 +85,9 @@ class ValidationReport(BaseModel):
     issues: List[ValidationIssue] = Field(default_factory=list)
     unresolved_fields: List[str] = Field(default_factory=list)
     provenance: List[FieldProvenance] = Field(default_factory=list)
+    field_states: Dict[str, FieldState] = Field(default_factory=dict)
+    confidence_breakdown: Dict[str, Any] = Field(default_factory=dict)
+    semantic_validation_report: Dict[str, Any] = Field(default_factory=dict)
     latency_ms: float = 0.0
 
 
@@ -437,8 +443,64 @@ def validate_fields(
                     value=proj.title,
                 )
             )
+        if not proj.description or not proj.description.strip():
+            issues.append(
+                ValidationIssue(
+                    layer="field",
+                    severity="warning",
+                    field_path=f"{prefix}.description",
+                    message=f"Project '{proj.title or idx}' has missing description",
+                )
+            )
+        else:
+            from src.parsers.skills_parser import extract_skills as _extract_skills
+            desc_skills = {
+                s
+                for bucket, skills in _extract_skills(f"{proj.title or ''} {proj.description}").items()
+                for s in skills
+                if s.lower() not in {"user experience", "artificial intelligence", "machine learning", "deep learning", "natural language processing", "computer vision", "retrieval-augmented generation", "scalability"}
+            }
+            existing_techs_low = {t.strip().lower() for t in (proj.technologies or [])}
+            missing_named = sorted(s for s in desc_skills if s.lower() not in existing_techs_low)
+            if missing_named:
+                issues.append(
+                    ValidationIssue(
+                        layer="field",
+                        severity="warning",
+                        field_path=f"{prefix}.technologies",
+                        message=f"Named technologies present in description missing from project technologies: {', '.join(missing_named)}",
+                        value=missing_named,
+                    )
+                )
 
-    # 5. Skills field-level checks (duplicates, proficiency, aspirational strings)
+    # 5. Certifications field-level checks (duplicates, unrelated links)
+    seen_certs: Set[str] = set()
+    for c_idx, cert in enumerate(legacy.certifications):
+        c_clean = cert.strip()
+        c_low = c_clean.lower()
+        if re.search(r"(?:^embedded\s+links:?$|^(?:https?://|mailto:|www\.)\S+$|linkedin\.com/|github\.com/)", c_low):
+            issues.append(
+                ValidationIssue(
+                    layer="field",
+                    severity="warning",
+                    field_path=f"certifications[{c_idx}]",
+                    message=f"Unrelated URL or link metadata inside certifications: '{c_clean}'",
+                    value=c_clean,
+                )
+            )
+        elif c_low in seen_certs:
+            issues.append(
+                ValidationIssue(
+                    layer="field",
+                    severity="warning",
+                    field_path=f"certifications[{c_idx}]",
+                    message=f"Duplicate certification '{c_clean}' detected",
+                    value=c_clean,
+                )
+            )
+        seen_certs.add(c_low)
+
+    # 6. Skills field-level checks (duplicates, proficiency, aspirational, non-tech phrases)
     seen_skills: Set[str] = set()
     for s_idx, skill_name in enumerate(legacy.technical_skills.technologies):
         clean_sk = skill_name.strip()
@@ -454,6 +516,17 @@ def validate_fields(
                 )
             )
         seen_skills.add(sk_low)
+
+        if sk_low in {"user experience", "scalability", "problem solving"}:
+            issues.append(
+                ValidationIssue(
+                    layer="field",
+                    severity="warning",
+                    field_path=f"technical_skills.technologies[{s_idx}]",
+                    message=f"Generic conceptual phrase '{clean_sk}' classified as technical skill",
+                    value=clean_sk,
+                )
+            )
 
         if _ASPIRATIONAL_SKILL_PHRASE_RE.search(clean_sk):
             issues.append(
@@ -793,6 +866,229 @@ def build_and_validate_provenance(
     return records
 
 
+def _build_field_states_and_confidence(
+    legacy: ResumeOutput,
+    canonical: Optional[CanonicalResume],
+    all_issues: List[ValidationIssue],
+    provenance: List[FieldProvenance],
+) -> Tuple[Dict[str, FieldState], Dict[str, Any], Dict[str, Any]]:
+    """
+    Computes 5-state field statuses (VALID, MISSING, INVALID, AMBIGUOUS, NEEDS_REVIEW),
+    explainable field & section confidence scores, and the semantic_validation_report.
+    """
+    error_paths = {iss.field_path for iss in all_issues if iss.severity == "error"}
+    warning_paths = {iss.field_path for iss in all_issues if iss.severity == "warning"}
+    prov_map = {p.field_path: p for p in provenance}
+
+    field_states: Dict[str, FieldState] = {}
+    field_scores: Dict[str, float] = {}
+    field_reasons: Dict[str, str] = {}
+
+    def _classify_field(
+        path: str,
+        val: Any,
+        optional: bool = False,
+        ambiguous_cond: bool = False,
+        ambiguous_reason: str = "",
+    ) -> None:
+        is_empty = val is None or (isinstance(val, str) and not val.strip())
+        if path in error_paths:
+            state: FieldState = "INVALID"
+            score = 0.15
+            reason = "failed field/semantic validation"
+        elif is_empty:
+            state = "MISSING"
+            score = 0.0
+            reason = "not present in resume source" + (" (optional)" if optional else "")
+        elif ambiguous_cond:
+            state = "AMBIGUOUS"
+            score = 0.45
+            reason = ambiguous_reason or "ambiguous mapping or missing scale"
+        elif path in warning_paths:
+            state = "NEEDS_REVIEW"
+            score = 0.55
+            reason = "flagged for human review"
+        else:
+            state = "VALID"
+            prov = prov_map.get(path)
+            if prov and prov.evidence_strength == "exact":
+                score = 1.0
+                reason = "verified with exact source evidence"
+            elif prov and prov.evidence_strength in ("normalized", "contextual"):
+                score = 0.90
+                reason = f"verified via {prov.evidence_strength} match"
+            else:
+                score = 0.85
+                reason = "structurally & semantically valid"
+
+        field_states[path] = state
+        field_scores[path] = round(score, 2)
+        field_reasons[path] = reason
+
+    # 1. Profile fields
+    _classify_field("profile.full_name", legacy.profile.full_name, optional=False)
+    _classify_field("profile.email", legacy.profile.email, optional=False)
+    _classify_field("profile.phone", legacy.profile.phone, optional=False)
+    _classify_field("profile.location", legacy.profile.location, optional=True)
+    _classify_field("profile.linkedin_url", legacy.profile.linkedin_url, optional=True)
+    _classify_field("profile.github_url", legacy.profile.github_url, optional=True)
+    _classify_field("profile.portfolio_url", legacy.profile.portfolio_url, optional=True)
+
+    # 2. Education fields
+    from src.adapters.legacy_resume_adapter import _parse_grade as _parse_grade_fallback
+
+    can_edus = canonical.education if canonical else []
+    for idx, edu in enumerate(legacy.education):
+        c_edu = can_edus[idx] if idx < len(can_edus) else None
+        grade_parsed = c_edu.grade if (c_edu and c_edu.grade) else _parse_grade_fallback(edu.grade_or_gpa, context=edu.degree or "")
+        has_date_err = f"education[{idx}].dates" in error_paths
+        is_ambig_grade = bool(
+            edu.grade_or_gpa
+            and grade_parsed
+            and (
+                grade_parsed.kind == "other"
+                or (grade_parsed.kind in ("cgpa", "sgpa", "gpa") and grade_parsed.scale is None)
+            )
+        )
+        _classify_field(f"education[{idx}].institution", edu.institution, optional=False)
+        _classify_field(f"education[{idx}].degree", edu.degree, optional=False)
+        _classify_field(f"education[{idx}].field_of_study", edu.field_of_study, optional=True)
+        if has_date_err:
+            field_states[f"education[{idx}].end_date"] = "INVALID"
+            field_scores[f"education[{idx}].end_date"] = 0.15
+            field_reasons[f"education[{idx}].end_date"] = "chronological or calendar date error"
+        else:
+            _classify_field(f"education[{idx}].end_date", edu.end_date, optional=False)
+        _classify_field(
+            f"education[{idx}].grade_or_gpa",
+            edu.grade_or_gpa,
+            optional=True,
+            ambiguous_cond=is_ambig_grade,
+            ambiguous_reason="grade/CGPA lacks explicit scale (e.g. /10 or /4.0)",
+        )
+
+    # 3. Experience fields
+    for idx, exp in enumerate(legacy.experience):
+        has_date_err = f"experience[{idx}].dates" in error_paths
+        _classify_field(f"experience[{idx}].company", exp.company, optional=False)
+        _classify_field(f"experience[{idx}].role", exp.role, optional=False)
+        if has_date_err:
+            field_states[f"experience[{idx}].start_date"] = "INVALID"
+            field_scores[f"experience[{idx}].start_date"] = 0.15
+            field_reasons[f"experience[{idx}].start_date"] = "invalid or inverted date range"
+        else:
+            _classify_field(f"experience[{idx}].start_date", exp.start_date, optional=True)
+            _classify_field(f"experience[{idx}].end_date", exp.end_date, optional=True)
+
+    # 4. Project fields
+    for idx, proj in enumerate(legacy.projects):
+        _classify_field(f"projects[{idx}].title", proj.title or proj.name, optional=False)
+        _classify_field(f"projects[{idx}].description", proj.description, optional=False)
+        _classify_field(f"projects[{idx}].role", proj.role, optional=True)
+        _classify_field(
+            f"projects[{idx}].technologies",
+            ", ".join(proj.technologies) if proj.technologies else None,
+            optional=True,
+        )
+
+    # Compute honest explainable section confidences (never blind 1.0 when defects exist)
+    def _section_score(prefix: str, core_fields: List[str], has_items: bool) -> Tuple[float, str]:
+        if not has_items:
+            return 0.0, "no items extracted"
+        sec_paths = [p for p in core_fields if p in field_scores]
+        if not sec_paths:
+            return 0.0, "no core fields available"
+        avg = sum(field_scores[p] for p in sec_paths) / len(sec_paths)
+        has_defect = any(field_states[p] in ("INVALID", "AMBIGUOUS", "NEEDS_REVIEW") for p in sec_paths)
+        has_missing_core = any(field_states[p] == "MISSING" for p in sec_paths)
+        if has_defect or has_missing_core:
+            avg = min(avg, 0.92)
+        notes = []
+        if any(field_states[p] == "INVALID" for p in sec_paths):
+            notes.append("contains INVALID fields")
+        if any(field_states[p] == "AMBIGUOUS" for p in sec_paths):
+            notes.append("contains AMBIGUOUS fields")
+        if has_missing_core:
+            notes.append("some core fields MISSING")
+        return round(avg, 2), (", ".join(notes) if notes else "all core fields verified")
+
+    prof_core = ["profile.full_name", "profile.email", "profile.phone"]
+    edu_core = [f"education[{i}].{f}" for i in range(len(legacy.education)) for f in ("institution", "degree", "end_date")]
+    exp_core = [f"experience[{i}].{f}" for i in range(len(legacy.experience)) for f in ("company", "role")]
+    proj_core = [f"projects[{i}].{f}" for i in range(len(legacy.projects)) for f in ("title", "description")]
+
+    sec_scores: Dict[str, float] = {}
+    sec_explanations: Dict[str, str] = {}
+
+    sec_scores["profile"], sec_explanations["profile"] = _section_score("profile", prof_core, True)
+    sec_scores["education"], sec_explanations["education"] = _section_score("education", edu_core, bool(legacy.education))
+    sec_scores["experience"], sec_explanations["experience"] = _section_score("experience", exp_core, bool(legacy.experience))
+    sec_scores["projects"], sec_explanations["projects"] = _section_score("projects", proj_core, bool(legacy.projects))
+
+    # Skills section score
+    if legacy.technical_skills.technologies:
+        skill_err = any(i.field_path.startswith("technical_skills") and i.severity == "error" for i in all_issues)
+        skill_warn = any(i.field_path.startswith("technical_skills") and i.severity == "warning" for i in all_issues)
+        sec_scores["skills"] = 0.25 if skill_err else (0.78 if skill_warn else 0.95)
+        sec_explanations["skills"] = "aspirational/invalid skill error" if skill_err else (
+            "contains duplicate or conceptual warning" if skill_warn else "deduplicated canonical skills"
+        )
+    else:
+        sec_scores["skills"] = 0.0
+        sec_explanations["skills"] = "no technical skills extracted"
+
+    # Certifications section score
+    if legacy.certifications:
+        cert_warn = any(i.field_path.startswith("certifications") for i in all_issues)
+        sec_scores["certifications"] = 0.70 if cert_warn else 0.95
+        sec_explanations["certifications"] = "contains link/duplicate warning" if cert_warn else "clean certification items"
+    else:
+        sec_scores["certifications"] = 0.0
+        sec_explanations["certifications"] = "no certifications extracted"
+
+    confidence_breakdown = {
+        "sections": sec_scores,
+        "fields": field_scores,
+        "reasons": field_reasons,
+        "explanations": sec_explanations,
+    }
+
+    # Build semantic_validation_report
+    def _check_status(prefix_tuple: Tuple[str, ...]) -> str:
+        rel = [i for i in all_issues if i.field_path.startswith(prefix_tuple)]
+        if any(i.severity == "error" for i in rel):
+            return "failed"
+        if rel or any(field_states.get(p) in ("AMBIGUOUS", "NEEDS_REVIEW") for p in field_states if p.startswith(prefix_tuple)):
+            return "passed_with_warnings"
+        return "passed"
+
+    checks = {
+        "profile": _check_status(("profile",)),
+        "education": _check_status(("education",)),
+        "skills": _check_status(("technical_skills", "skill")),
+        "projects": _check_status(("projects",)),
+        "experience": _check_status(("experience",)),
+        "certifications": _check_status(("certifications",)),
+    }
+    errors = [i.model_dump() for i in all_issues if i.severity == "error"]
+    warnings = [i.model_dump() for i in all_issues if i.severity == "warning"]
+    ambiguous_paths = sorted(p for p, st in field_states.items() if st in ("AMBIGUOUS", "NEEDS_REVIEW", "INVALID"))
+    unresolved = sorted(set(ambiguous_paths) | {i.field_path for i in all_issues})
+
+    overall_sem_status = "failed" if errors else ("passed_with_warnings" if warnings or any(st in ("AMBIGUOUS", "NEEDS_REVIEW") for st in field_states.values()) else "passed")
+
+    semantic_report = {
+        "status": overall_sem_status,
+        "checks": checks,
+        "errors": errors,
+        "warnings": warnings,
+        "unresolved_fields": unresolved,
+        "field_states": field_states,
+    }
+
+    return field_states, confidence_breakdown, semantic_report
+
+
 def validate_resume(
     resume_data: Union[ResumeOutput, CanonicalResume, Dict[str, Any]],
     original_text: str = "",
@@ -801,12 +1097,13 @@ def validate_resume(
 ) -> ValidationReport:
     """
     Executes all four validation layers (Structural -> Field -> Semantic -> Provenance)
-    and returns a structured ValidationReport.
+    plus the 5-state Validation Status System and explainable confidence scoring.
     """
     t0 = time.perf_counter()
     legacy, canonical, struct_issues = validate_structural(resume_data)
 
     if legacy is None:
+        err_dicts = [i.model_dump() for i in struct_issues]
         return ValidationReport(
             is_structurally_valid=False,
             is_valid=False,
@@ -814,6 +1111,16 @@ def validate_resume(
             issues=struct_issues,
             unresolved_fields=[i.field_path for i in struct_issues],
             provenance=[],
+            field_states={"root": "INVALID"},
+            confidence_breakdown={"sections": {}, "fields": {}, "explanations": {"root": "structural failure"}},
+            semantic_validation_report={
+                "status": "failed",
+                "checks": {},
+                "errors": err_dicts,
+                "warnings": [],
+                "unresolved_fields": [i.field_path for i in struct_issues],
+                "field_states": {"root": "INVALID"},
+            },
             latency_ms=round((time.perf_counter() - t0) * 1000, 3),
         )
 
@@ -827,6 +1134,9 @@ def validate_resume(
         issues=all_issues,
         pages=pages,
         section_confidences=section_confidences,
+    )
+    field_states, confidence_breakdown, semantic_report = _build_field_states_and_confidence(
+        legacy, canonical, all_issues, provenance
     )
 
     has_errors = any(i.severity == "error" for i in all_issues)
@@ -855,5 +1165,8 @@ def validate_resume(
         issues=all_issues,
         unresolved_fields=unresolved_fields,
         provenance=provenance,
+        field_states=field_states,
+        confidence_breakdown=confidence_breakdown,
+        semantic_validation_report=semantic_report,
         latency_ms=round((time.perf_counter() - t0) * 1000, 3),
     )

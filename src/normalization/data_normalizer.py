@@ -1,0 +1,534 @@
+"""
+src/normalization/data_normalizer.py
+Structured data normalization layer transforming raw/parsed ResumeOutput into
+consistent, traceable Niyukti candidate data without inventing missing fields.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Optional, Set, Tuple
+from urllib.parse import urlparse, urlunparse
+
+from src.adapters.legacy_resume_adapter import _parse_grade
+from src.parsers.date_parser import validate_date_value
+from src.parsers.skills_parser import _categorize_skill, extract_skills
+from src.schemas import ResumeOutput
+
+_DEGREE_EXPANSIONS: Dict[str, str] = {
+    "b.tech": "Bachelor of Technology",
+    "btech": "Bachelor of Technology",
+    "b.e": "Bachelor of Engineering",
+    "b.e.": "Bachelor of Engineering",
+    "be": "Bachelor of Engineering",
+    "b.s": "Bachelor of Science",
+    "b.s.": "Bachelor of Science",
+    "bs": "Bachelor of Science",
+    "b.sc": "Bachelor of Science",
+    "b.sc.": "Bachelor of Science",
+    "bsc": "Bachelor of Science",
+    "bca": "Bachelor of Computer Applications",
+    "bba": "Bachelor of Business Administration",
+    "b.a": "Bachelor of Arts",
+    "b.com": "Bachelor of Commerce",
+    "m.tech": "Master of Technology",
+    "mtech": "Master of Technology",
+    "m.e": "Master of Engineering",
+    "m.e.": "Master of Engineering",
+    "m.s": "Master of Science",
+    "m.s.": "Master of Science",
+    "ms": "Master of Science",
+    "m.sc": "Master of Science",
+    "msc": "Master of Science",
+    "mca": "Master of Computer Applications",
+    "mba": "Master of Business Administration",
+    "phd": "Doctor of Philosophy",
+    "ph.d": "Doctor of Philosophy",
+    "ph.d.": "Doctor of Philosophy",
+}
+
+_SPEC_EXPANSIONS: Dict[str, str] = {
+    "cse": "Computer Science and Engineering",
+    "cs": "Computer Science",
+    "it": "Information Technology",
+    "ece": "Electronics and Communication Engineering",
+    "eee": "Electrical and Electronics Engineering",
+    "ai & ml": "Artificial Intelligence and Machine Learning",
+    "ai/ml": "Artificial Intelligence and Machine Learning",
+}
+
+_EXPERIENCE_TYPE_DISPLAY: Dict[str, str] = {
+    "virtual_internship": "Virtual Internship",
+    "internship": "Internship",
+    "full_time": "Full-time",
+    "part_time": "Part-time",
+    "freelance": "Freelance",
+    "contract": "Contract",
+    "volunteer": "Volunteer",
+}
+
+_BACKEND_TOOLS: Set[str] = {
+    "fastapi", "express.js", "node.js", "django", "flask", "spring boot",
+    "rest api", "graphql", "grpc", "celery", "rabbitmq", "kafka", "nest.js",
+}
+_FRONTEND_TOOLS: Set[str] = {
+    "react", "next.js", "angular", "vue.js", "tailwind css", "shadcn ui",
+    "html", "css", "redux", "vite", "sass", "bootstrap",
+}
+_CONCEPTUAL_SKILLS: Set[str] = {
+    "user experience", "ui/ux", "artificial intelligence", "machine learning",
+    "deep learning", "natural language processing", "computer vision",
+    "reinforcement learning", "retrieval-augmented generation",
+    "prompt engineering", "generative ai", "large language models",
+    "data science", "scalability", "problem solving", "distributed systems",
+}
+_NON_TECHNOLOGY_PHRASES: Set[str] = {
+    "user experience", "scalability", "problem solving", "communication",
+    "teamwork", "leadership", "maintainability", "performance",
+}
+
+_LINK_LINE_RE = re.compile(
+    r"(?:^embedded\s+links:?$|^(?:https?://|mailto:|www\.)\S+$|linkedin\.com/|github\.com/)",
+    re.IGNORECASE,
+)
+
+
+def _normalize_name_value(raw_name: Optional[str], raw_text: str = "") -> Tuple[Optional[str], Optional[str], List[str]]:
+    transforms: List[str] = []
+    if not raw_name or not str(raw_name).strip():
+        return None, raw_name, transforms
+
+    orig = str(raw_name)
+    cleaned = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\S*", " ", orig)
+    cleaned = re.sub(r"(?:\+?\d{1,3}[-.\s]?)?\(?\d{2,5}\)?[-.\s]?\d{3,5}[-.\s]?\d{4,6}", " ", cleaned)
+    cleaned = re.sub(r"[#|•·]+", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+
+    if cleaned != orig:
+        transforms.append(f"profile.full_name: stripped extraction artifacts from '{orig}' -> '{cleaned}'")
+
+    if cleaned.isupper() and len(cleaned.split()) <= 5:
+        titled = " ".join(w.capitalize() for w in cleaned.split())
+        if titled != cleaned:
+            transforms.append(f"profile.full_name: title-cased '{cleaned}' -> '{titled}'")
+            cleaned = titled
+
+    return cleaned or None, orig, transforms
+
+
+def _normalize_phone_value(raw_phone: Optional[str]) -> Tuple[Optional[str], Optional[str], List[str]]:
+    transforms: List[str] = []
+    if not raw_phone or not str(raw_phone).strip():
+        return None, raw_phone, transforms
+
+    orig = str(raw_phone).strip()
+    compact = re.sub(r"\s+", " ", orig)
+    # Preserve leading +country code cleanly, e.g. '+91 8878200488'
+    m = re.fullmatch(r"\+(\d{1,3})[-.\s]*(\d{4,5})[-.\s]*(\d{5,6})", compact)
+    if m:
+        normalized = f"+{m.group(1)} {m.group(2)}{m.group(3)}"
+        if normalized != orig:
+            transforms.append(f"profile.phone: normalized '{orig}' -> '{normalized}'")
+        return normalized, orig, transforms
+
+    return compact, orig, transforms
+
+
+def _normalize_url_value(raw_url: Optional[str], field: str) -> Tuple[Optional[str], Optional[str], List[str]]:
+    transforms: List[str] = []
+    if not raw_url or not str(raw_url).strip():
+        return None, raw_url, transforms
+
+    orig = str(raw_url).strip()
+    candidate = orig if orig.startswith(("http://", "https://")) else f"https://{orig}"
+    try:
+        parsed = urlparse(candidate)
+        clean_path = parsed.path.rstrip("/")
+        # Strip tracking parameters while keeping canonical profile/repo path
+        normalized = urlunparse((parsed.scheme.lower(), parsed.netloc.lower(), clean_path, "", "", ""))
+    except Exception:
+        normalized = candidate
+
+    if normalized != orig:
+        transforms.append(f"profile.{field}: normalized '{orig}' -> '{normalized}'")
+    return normalized, orig, transforms
+
+
+def _normalize_degree_title(raw_deg: Optional[str]) -> Tuple[Optional[str], List[str]]:
+    transforms: List[str] = []
+    if not raw_deg or not raw_deg.strip():
+        return None, transforms
+
+    s = re.sub(r"\s+", " ", raw_deg.strip())
+    low = s.lower().rstrip(".")
+
+    if low in _DEGREE_EXPANSIONS:
+        expanded = _DEGREE_EXPANSIONS[low]
+        transforms.append(f"education.degree: standardized '{s}' -> '{expanded}'")
+        return expanded, transforms
+    if s.lower() in _DEGREE_EXPANSIONS:
+        expanded = _DEGREE_EXPANSIONS[s.lower()]
+        transforms.append(f"education.degree: standardized '{s}' -> '{expanded}'")
+        return expanded, transforms
+
+    if re.search(r"\b(?:class\s*(?:xii|12(?:th)?)|12th(?:\s+grade)?|(?:higher|senior)\s+secondary|hsc|intermediate|10\s*\+\s*2)\b", s, re.I):
+        std = "Higher Secondary (Class XII)"
+        if s != std:
+            transforms.append(f"education.degree: standardized '{s}' -> '{std}'")
+        return std, transforms
+
+    if re.search(r"\b(?:class\s*(?:x|10(?:th)?)|10th(?:\s+grade)?|secondary\s+school|ssc|matriculation)\b", s, re.I):
+        std = "Secondary Education (Class X)"
+        if s != std:
+            transforms.append(f"education.degree: standardized '{s}' -> '{std}'")
+        return std, transforms
+
+    return s, transforms
+
+
+def _normalize_specialization(raw_field: Optional[str]) -> Tuple[Optional[str], List[str]]:
+    transforms: List[str] = []
+    if not raw_field or not raw_field.strip():
+        return None, transforms
+
+    s = re.sub(r"\s+", " ", raw_field.strip())
+    low = s.lower()
+
+    # Handle patterns like 'CSE (AI & ML)'
+    paren_m = re.fullmatch(r"([A-Za-z.&]+)\s*\(([^)]+)\)", s)
+    if paren_m:
+        base = paren_m.group(1).strip().lower()
+        sub = paren_m.group(2).strip()
+        if base in _SPEC_EXPANSIONS:
+            expanded = f"{_SPEC_EXPANSIONS[base]} ({sub})"
+            transforms.append(f"education.field_of_study: expanded '{s}' -> '{expanded}'")
+            return expanded, transforms
+
+    if low in _SPEC_EXPANSIONS:
+        expanded = _SPEC_EXPANSIONS[low]
+        transforms.append(f"education.field_of_study: expanded '{s}' -> '{expanded}'")
+        return expanded, transforms
+
+    return s, transforms
+
+
+def _normalize_skills_section(raw_skills: List[str]) -> Tuple[Dict[str, Any], List[str], List[str]]:
+    """Organizes deduplicated skills into the 8 Niyukti categories + separates conceptual phrases."""
+    transforms: List[str] = []
+    warnings: List[str] = []
+
+    categories: Dict[str, List[str]] = {
+        "Programming Languages": [],
+        "AI/ML": [],
+        "Backend": [],
+        "Frontend": [],
+        "Cloud & DevOps": [],
+        "Databases": [],
+        "Frameworks & Libraries": [],
+        "Tools": [],
+    }
+    conceptual: List[str] = []
+    technical_flat: List[str] = []
+    seen_low: Set[str] = set()
+
+    for item in raw_skills:
+        clean = item.strip()
+        if not clean:
+            continue
+        low = clean.lower()
+        if low in seen_low:
+            transforms.append(f"skills: deduplicated '{clean}'")
+            continue
+        seen_low.add(low)
+
+        if low in _NON_TECHNOLOGY_PHRASES:
+            conceptual.append(clean)
+            warnings.append(f"Excluded non-technical phrase '{clean}' from technical skills")
+            continue
+
+        if low in _CONCEPTUAL_SKILLS:
+            conceptual.append(clean)
+
+        technical_flat.append(clean)
+        raw_cat = _categorize_skill(clean)
+
+        if raw_cat == "languages":
+            categories["Programming Languages"].append(clean)
+        elif low in _BACKEND_TOOLS:
+            categories["Backend"].append(clean)
+        elif low in _FRONTEND_TOOLS:
+            categories["Frontend"].append(clean)
+        elif raw_cat == "databases":
+            categories["Databases"].append(clean)
+        elif raw_cat == "cloud_devops":
+            categories["Cloud & DevOps"].append(clean)
+        elif raw_cat == "ai_ml_data":
+            categories["AI/ML"].append(clean)
+        elif raw_cat == "frameworks_libraries":
+            categories["Frameworks & Libraries"].append(clean)
+        else:
+            categories["Tools"].append(clean)
+
+    return {
+        "categories": categories,
+        "technologies": technical_flat,
+        "conceptual_skills": conceptual,
+    }, transforms, warnings
+
+
+def _parse_certification_entry(raw_cert: str) -> Dict[str, Any]:
+    """Parses raw certification string into {raw, name, issuer, year}."""
+    year_m = re.search(r"\b((?:19|20)\d{2})\b", raw_cert)
+    year = year_m.group(1) if year_m else None
+
+    issuer: Optional[str] = None
+    name = raw_cert
+    for sep in (" — ", " – ", " - ", " · ", ": "):
+        if sep in raw_cert:
+            left, right = raw_cert.split(sep, 1)
+            if 2 <= len(left.strip()) <= 60:
+                issuer = left.strip()
+                name = right.strip()
+                break
+
+    # Remove trailing '(2025)' or ', 2026)' suffix cleanly from normalized name
+    clean_name = re.sub(r"\s*\(\s*(?:19|20)\d{2}\s*\)\s*$", "", name).strip()
+    clean_name = re.sub(r",\s*(?:19|20)\d{2}\s*\)$", ")", clean_name).strip()
+
+    return {
+        "raw": raw_cert,
+        "name": clean_name or raw_cert,
+        "issuer": issuer,
+        "year": year,
+    }
+
+
+def _parse_achievements(raw_items: List[str]) -> List[Dict[str, Any]]:
+    """Groups raw achievement lines into structured {title, organization, category, details} records."""
+    structured: List[Dict[str, Any]] = []
+    for line in raw_items:
+        clean = line.strip()
+        if not clean or _LINK_LINE_RE.search(clean):
+            continue
+
+        # Check if previous item was a title and this line is an unbulleted detail sentence
+        if (
+            structured
+            and not structured[-1]["details"]
+            and (len(clean.split()) >= 7 or clean.endswith("."))
+            and not any(kw in clean.lower() for kw in ("qualified", "runner-up", "winner", "solved", "achieved"))
+        ):
+            structured[-1]["details"] = clean
+            structured[-1]["raw"] = f"{structured[-1]['raw']}\n{clean}"
+            continue
+
+        org: Optional[str] = None
+        paren_org = re.search(r"\(([^)]+)\)", clean)
+        if paren_org and not re.fullmatch(r"\d{2,4}%?", paren_org.group(1).strip()):
+            org = paren_org.group(1).strip()
+
+        low = clean.lower()
+        if "gate" in low or "exam" in low or "rank" in low:
+            cat = "exam_or_rank"
+        elif any(k in low for k in ("runner-up", "winner", "hackathon", "summit", "competition")):
+            cat = "competition"
+        elif "certificat" in low or "gold category" in low:
+            cat = "certification_award"
+        elif "dsa" in low or "problem" in low or "leetcode" in low:
+            cat = "coding_milestone"
+        else:
+            cat = "general"
+
+        structured.append({
+            "raw": clean,
+            "title": clean,
+            "organization": org,
+            "category": cat,
+            "details": None,
+        })
+
+    return structured
+
+
+def normalize_resume_data(
+    resume: ResumeOutput,
+    original_text: str = "",
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """
+    Applies structured data normalization across Profile, Education, Skills, Projects,
+    Experience, Certifications, and Achievements while preserving original values.
+
+    Returns:
+        (normalized_resume_dict, normalization_report_dict)
+    """
+    transformations: List[str] = []
+    warnings: List[str] = []
+
+    # 1. Profile Normalization
+    norm_name, orig_name, t_name = _normalize_name_value(resume.profile.full_name, original_text)
+    transformations.extend(t_name)
+
+    norm_phone, orig_phone, t_phone = _normalize_phone_value(resume.profile.phone)
+    transformations.extend(t_phone)
+
+    orig_email = resume.profile.email
+    norm_email = orig_email.strip().lower() if isinstance(orig_email, str) and orig_email.strip() else None
+    if norm_email and orig_email and norm_email != orig_email:
+        transformations.append(f"profile.email: lowercased '{orig_email}' -> '{norm_email}'")
+
+    norm_li, orig_li, t_li = _normalize_url_value(resume.profile.linkedin_url, "linkedin_url")
+    norm_gh, orig_gh, t_gh = _normalize_url_value(resume.profile.github_url, "github_url")
+    norm_pf, orig_pf, t_pf = _normalize_url_value(resume.profile.portfolio_url, "portfolio_url")
+    transformations.extend(t_li + t_gh + t_pf)
+
+    normalized_profile = {
+        "full_name": norm_name,
+        "email": norm_email,
+        "phone": norm_phone,
+        "location": resume.profile.location.strip() if resume.profile.location else None,
+        "linkedin_url": norm_li,
+        "github_url": norm_gh,
+        "portfolio_url": norm_pf,
+        "summary": resume.profile.summary.strip() if resume.profile.summary else None,
+        "original_values": {
+            "full_name": orig_name,
+            "email": orig_email,
+            "phone": orig_phone,
+            "linkedin_url": orig_li,
+            "github_url": orig_gh,
+            "portfolio_url": orig_pf,
+        },
+    }
+
+    # 2. Education Normalization
+    normalized_education: List[Dict[str, Any]] = []
+    for edu in resume.education:
+        std_deg, t_deg = _normalize_degree_title(edu.degree)
+        std_spec, t_spec = _normalize_specialization(edu.field_of_study)
+        transformations.extend(t_deg + t_spec)
+
+        grade_obj = _parse_grade(edu.grade_or_gpa, context=edu.degree or "")
+        grade_dict: Optional[Dict[str, Any]] = None
+        if grade_obj:
+            grade_dict = {
+                "kind": grade_obj.kind,
+                "value": grade_obj.value,
+                "scale": grade_obj.scale,
+                "raw": grade_obj.raw,
+            }
+            if grade_obj.kind == "other" and grade_obj.raw:
+                # Bare float like '8.68' without scale keyword
+                try:
+                    num = float(grade_obj.raw.strip())
+                    if 0.0 <= num <= 10.0:
+                        grade_dict["kind"] = "cgpa"
+                        grade_dict["value"] = num
+                except ValueError:
+                    pass
+
+        end_val_info = validate_date_value(edu.end_date)
+        normalized_education.append({
+            "institution": edu.institution.strip() if edu.institution else None,
+            "degree": std_deg,
+            "original_degree": edu.degree,
+            "specialization": std_spec,
+            "original_specialization": edu.field_of_study,
+            "start_date": edu.start_date,
+            "end_date": end_val_info.get("normalized_iso") or edu.end_date,
+            "original_end_date": edu.end_date,
+            "is_expected": bool(end_val_info.get("is_expected") or (edu.end_date and "expected" in edu.end_date.lower())),
+            "grade": grade_dict,
+        })
+
+    # 3. Skills Normalization
+    skills_norm, t_sk, w_sk = _normalize_skills_section(resume.technical_skills.technologies)
+    transformations.extend(t_sk)
+    warnings.extend(w_sk)
+
+    # 4. Projects Normalization
+    normalized_projects: List[Dict[str, Any]] = []
+    for proj in resume.projects:
+        desc = (proj.description or "").strip() or None
+        combined_proj_text = "\n".join(p for p in [proj.title or proj.name or "", desc or ""] if p)
+        extracted_map = extract_skills(combined_proj_text) if combined_proj_text else {}
+
+        techs: List[str] = []
+        seen_t: Set[str] = set()
+        for raw_t in list(proj.technologies or []) + [s for b in extracted_map.values() for s in b]:
+            clean_t = raw_t.strip()
+            low_t = clean_t.lower()
+            if not clean_t or low_t in seen_t or low_t in _CONCEPTUAL_SKILLS or low_t in _NON_TECHNOLOGY_PHRASES:
+                if low_t in _NON_TECHNOLOGY_PHRASES or low_t in _CONCEPTUAL_SKILLS:
+                    transformations.append(f"projects.{proj.title}: excluded non-tool concept '{clean_t}'")
+                continue
+            seen_t.add(low_t)
+            techs.append(clean_t)
+
+        normalized_projects.append({
+            "title": proj.title or proj.name,
+            "name": proj.name or proj.title,
+            "description": desc,
+            "technologies": techs,
+            "url": proj.link,
+            "role": proj.role,
+        })
+
+    # 5. Experience Normalization
+    normalized_experience: List[Dict[str, Any]] = []
+    for exp in resume.experience:
+        raw_type = (exp.experience_type or "full_time").lower()
+        display_type = _EXPERIENCE_TYPE_DISPLAY.get(raw_type, "Full-time")
+        responsibilities = [ln.strip() for ln in (exp.description or "").splitlines() if ln.strip()]
+
+        techs = []
+        seen_et: Set[str] = set()
+        for t in exp.technologies or []:
+            ct = t.strip()
+            if ct and ct.lower() not in seen_et and ct.lower() not in _NON_TECHNOLOGY_PHRASES:
+                seen_et.add(ct.lower())
+                techs.append(ct)
+
+        normalized_experience.append({
+            "company": exp.company.strip() if exp.company else None,
+            "role": exp.role.strip() if exp.role else None,
+            "experience_type": raw_type,
+            "experience_type_label": display_type,
+            "start_date": exp.start_date,
+            "end_date": exp.end_date,
+            "responsibilities": responsibilities,
+            "technologies": techs,
+        })
+
+    # 6. Certifications & Achievements Normalization (clean separation & link removal)
+    normalized_certs: List[Dict[str, Any]] = []
+    seen_certs: Set[str] = set()
+    for cert in resume.certifications:
+        clean_c = cert.strip()
+        if not clean_c or _LINK_LINE_RE.search(clean_c):
+            if clean_c:
+                transformations.append(f"certifications: removed embedded link/non-cert '{clean_c}'")
+            continue
+        if clean_c.lower() in seen_certs:
+            warnings.append(f"Duplicate certification detected: '{clean_c}'")
+            continue
+        seen_certs.add(clean_c.lower())
+        normalized_certs.append(_parse_certification_entry(clean_c))
+
+    normalized_achievements = _parse_achievements(resume.achievements)
+
+    normalized_resume = {
+        "profile": normalized_profile,
+        "education": normalized_education,
+        "skills": skills_norm,
+        "projects": normalized_projects,
+        "experience": normalized_experience,
+        "certifications": normalized_certs,
+        "achievements": normalized_achievements,
+    }
+
+    report = {
+        "status": "completed",
+        "transformations": transformations,
+        "warnings": warnings,
+    }
+    return normalized_resume, report

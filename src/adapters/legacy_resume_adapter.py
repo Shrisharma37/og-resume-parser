@@ -250,6 +250,7 @@ class LegacyResumeAdapter:
         for exp in legacy_model.experience:
             exp_type = exp.experience_type if exp.experience_type else "full_time"
             if exp_type not in (
+                "virtual_internship",
                 "internship",
                 "volunteer",
                 "freelance",
@@ -401,6 +402,9 @@ class LegacyResumeAdapter:
             validation_summary=meta_dict.get("validation_summary"),
             provenance=meta_dict.get("provenance"),
             normalization_stats=meta_dict.get("normalization_stats"),
+            normalization_report=meta_dict.get("normalization_report"),
+            semantic_validation_report=meta_dict.get("semantic_validation_report"),
+            confidence_breakdown=meta_dict.get("confidence_breakdown"),
         )
 
         return LegacyResumeOutput(

@@ -164,9 +164,11 @@ class MongoDBClient:
         doc["uploaded_at"] = datetime.now(timezone.utc).isoformat()
         doc = _ensure_schema_version(doc)
 
-        # Record validation status & unresolved fields in metadata
+        # Record validation status, semantic report & unresolved fields in metadata
         meta = doc.setdefault("metadata", {})
         meta["validation_status"] = val_report.status
+        meta["semantic_validation_report"] = val_report.semantic_validation_report
+        meta["confidence_breakdown"] = val_report.confidence_breakdown
         meta["validation_summary"] = {
             "is_valid": val_report.is_valid,
             "status": val_report.status,

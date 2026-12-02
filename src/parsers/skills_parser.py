@@ -293,16 +293,21 @@ def extract_skills_with_evidence(
                 _record_match(c_name, phrase, s_start, s_end, is_alias=True)
                 consumed.update({i, i + 1, i + 2})
 
-        # Step 2: Bigrams
+        # Step 2: Bigrams (space-separated and hyphenated compound tools e.g. 'Tree-sitter', 'Scikit-Learn')
         for i in range(n - 1):
             if i in consumed or (i + 1) in consumed:
                 continue
             t0, s_start, _ = line_tokens[i]
             t1, _, s_end = line_tokens[i + 1]
-            phrase = f"{t0} {t1}".lower()
-            if phrase in CANONICAL_SKILL_MAP:
-                c_name = CANONICAL_SKILL_MAP[phrase]
-                _record_match(c_name, phrase, s_start, s_end, is_alias=True)
+            phrase_space = f"{t0} {t1}".lower()
+            phrase_hyphen = f"{t0}-{t1}".lower()
+            matched_phrase = (
+                phrase_space if phrase_space in CANONICAL_SKILL_MAP
+                else (phrase_hyphen if phrase_hyphen in CANONICAL_SKILL_MAP else None)
+            )
+            if matched_phrase:
+                c_name = CANONICAL_SKILL_MAP[matched_phrase]
+                _record_match(c_name, matched_phrase, s_start, s_end, is_alias=True)
                 consumed.update({i, i + 1})
 
         # Step 3: Unigrams

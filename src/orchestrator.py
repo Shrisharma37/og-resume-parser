@@ -24,6 +24,7 @@ from src.ai.repair_validator import RepairValidator
 from src.extractors.docx_extractor import extract_docx_data
 from src.extractors.image_extractor import SUPPORTED_IMAGE_EXTENSIONS, extract_image_data
 from src.extractors.pdf_extractor import extract_pdf_data
+from src.normalization.data_normalizer import normalize_resume_data
 from src.normalization.text_normalizer import DocType, normalize_resume_text
 from src.parsers.experience_parser import parse_experience_candidates
 from src.parsers.heuristic_parser import (
@@ -541,7 +542,19 @@ class ResumeParserOrchestrator:
             output.metadata.ai_used = ai_used
             metrics["timings_ms"]["ai_invocation"] = round((time.perf_counter() - t_ai) * 1000, 2)
 
-        # Attach Validation & Provenance Telemetry
+        norm_resume, norm_report = normalize_resume_data(
+            output, original_text=norm_doc.original_text
+        )
+
+        # Attach Explainable Confidence, Normalization Report, & Semantic Validation Telemetry
+        sec_scores = final_val.confidence_breakdown.get("sections", {})
+        if sec_scores:
+            output.metadata.confidence = {
+                k: float(v)
+                for k, v in sec_scores.items()
+                if isinstance(v, (int, float))
+            }
+
         output.metadata.validation_status = final_val.status
         output.metadata.status = "completed" if final_val.status == "validated" else "needs_review"
         output.metadata.validation_summary = {
@@ -552,13 +565,25 @@ class ResumeParserOrchestrator:
             "issues": [i.model_dump() for i in final_val.issues[:25]],
         }
         output.metadata.provenance = [p.model_dump() for p in final_val.provenance]
+        output.metadata.normalization_report = norm_report
+        output.metadata.semantic_validation_report = final_val.semantic_validation_report
+        output.metadata.confidence_breakdown = final_val.confidence_breakdown
 
         metrics["normalization"] = norm_doc.stats
+        metrics["normalization_report"] = norm_report
+        metrics["semantic_validation_report"] = final_val.semantic_validation_report
         metrics["validation"] = {
             "status": final_val.status,
             "is_valid": final_val.is_valid,
             "issues_count": len(final_val.issues),
             "latency_ms": final_val.latency_ms,
+        }
+        metrics["structured_response"] = {
+            "normalized_resume": norm_resume,
+            "normalization_report": norm_report,
+            "semantic_validation_report": final_val.semantic_validation_report,
+            "confidence": final_val.confidence_breakdown,
+            "ai_repairs": output.metadata.ai_repairs,
         }
 
         metrics["quality"] = {
@@ -581,6 +606,19 @@ class ResumeParserOrchestrator:
         }
         metrics["timings_ms"]["total"] = round((time.perf_counter() - start_time) * 1000, 2)
         return output, metrics
+
+    def parse_normalized(
+        self,
+        file_path_or_bytes: Union[str, Path, bytes],
+        filename: str,
+        mode: Optional[ProcessingMode] = None,
+    ) -> Dict[str, Any]:
+        """
+        Executes parsing and returns the structured normalization & semantic validation
+        API response contract alongside AI repair telemetry.
+        """
+        _, metrics = self.parse(file_path_or_bytes, filename, mode=mode)
+        return dict(metrics.get("structured_response", {}))
 
     def process_file(
         self, file_bytes: bytes, filename: str, use_ai: bool = False

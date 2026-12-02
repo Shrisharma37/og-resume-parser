@@ -156,7 +156,7 @@ def is_institution_line(line: str) -> bool:
 
 
 def _extract_institution_from_segment(text: str) -> Optional[str]:
-    """Extracts institution name cleanly from a segmented text snippet or multi-column table row."""
+    """Extracts institution name cleanly from a segmented text snippet, multi-column table row, or collapsed row."""
     for segment in re.split(r"[,|–—;\t]|\s{2,}|\b(?:at|from)\b", text, flags=re.I):
         clean_seg = segment.strip().strip(" ,|•-–")
         if not clean_seg or len(clean_seg) < 3:
@@ -165,13 +165,23 @@ def _extract_institution_from_segment(text: str) -> Optional[str]:
         clean_sub = re.sub(r"\s+[0-9]{1,2}(?:\.[0-9]+)?%?\s*$", "", clean_sub).strip()
         target = clean_sub if clean_sub and is_institution_line(clean_sub) else clean_seg
         if is_institution_line(target):
-            deg, _ = extract_degree_and_field(target)
+            deg, fld = extract_degree_and_field(target)
             dates = parse_date_range(target)
             if not deg and not dates[0] and not dates[1]:
                 return target
-            sub = re.sub(r"\b(?:19|20)\d{2}\b.*$", "", target).strip().rstrip("|-–,")
+
+            # Strip leading years, degree, and field tokens from flattened table rows
+            sub = re.sub(r"^\s*\b(?:19|20)\d{2}\b\s*", "", target)
+            if deg:
+                sub = re.sub(rf"\b{re.escape(deg)}\b", "", sub, count=1, flags=re.I)
+            if fld:
+                sub = re.sub(rf"\b{re.escape(fld)}\b", "", sub, count=1, flags=re.I)
+            sub = re.sub(r"\b(?:19|20)\d{2}\b.*$", "", sub)
+            sub = re.sub(r"\s+[0-9]{1,2}(?:\.[0-9]+)?%?\s*$", "", sub).strip(" |–,-()")
             if sub and is_institution_line(sub):
-                return sub
+                sub_deg, _ = extract_degree_and_field(sub)
+                if not sub_deg:
+                    return sub
     return None
 
 

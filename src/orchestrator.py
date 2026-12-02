@@ -24,6 +24,7 @@ from src.ai.repair_validator import RepairValidator
 from src.extractors.docx_extractor import extract_docx_data
 from src.extractors.image_extractor import SUPPORTED_IMAGE_EXTENSIONS, extract_image_data
 from src.extractors.pdf_extractor import extract_pdf_data
+from src.normalization.text_normalizer import DocType, normalize_resume_text
 from src.parsers.experience_parser import parse_experience_candidates
 from src.parsers.heuristic_parser import (
     clean_summary_text,
@@ -39,6 +40,7 @@ from src.parsers.projects_parser import parse_projects_candidates
 from src.parsers.section_mapper import segment_resume_sections
 from src.parsers.skills_parser import extract_skills_with_evidence
 from src.schemas import CURRENT_SCHEMA_VERSION, Experience, Metadata, Project, ResumeOutput, TechnicalSkills
+from src.validation.resume_validator import validate_resume
 
 logger = logging.getLogger(__name__)
 
@@ -285,29 +287,49 @@ class ResumeParserOrchestrator:
         raw_text = extracted.get("text", "")
         metrics["timings_ms"]["text_extraction"] = round((time.perf_counter() - t0) * 1000, 2)
 
-        if not raw_text.strip():
+        ext = os.path.splitext(filename)[1].lower()
+        doc_type: DocType = (
+            "pdf" if ext == ".pdf"
+            else ("docx" if ext == ".docx"
+                  else ("image" if ext in SUPPORTED_IMAGE_EXTENSIONS else "text"))
+        )
+
+        # Step 1b: Dedicated Text Normalization (preserves original_text untouched)
+        t_norm = time.perf_counter()
+        norm_doc = normalize_resume_text(
+            raw_text,
+            doc_type=doc_type,
+            page_texts=extracted.get("page_texts"),
+            pages_metadata=extracted.get("pages"),
+        )
+        metrics["timings_ms"]["normalization"] = round((time.perf_counter() - t_norm) * 1000, 2)
+
+        if not norm_doc.normalized_text.strip():
             raise ValueError("The uploaded document contains no readable text.")
 
-        # Step 2: Deterministic Section Segmentation (<2ms)
+        # Step 2: Deterministic Section Segmentation on normalized text
         t1 = time.perf_counter()
-        sections = segment_resume_sections(raw_text)
+        sections = segment_resume_sections(norm_doc.normalized_text)
+        norm_doc.sections = sections
         metrics["timings_ms"]["section_mapping"] = round((time.perf_counter() - t1) * 1000, 2)
 
-        # Step 3: Deterministic Local Heuristic Extraction (<5ms)
+        # Step 3: Deterministic Local Heuristic Extraction
         t2 = time.perf_counter()
         profile_text = sections.get("profile", "")
         header_text = (
             profile_text
             if len(profile_text.splitlines()) >= 5
-            else "\n".join(raw_text.splitlines()[:25])
+            else "\n".join(norm_doc.normalized_text.splitlines()[:25])
         )
-        profile = extract_profile(raw_text, header_text)
+        profile = extract_profile(norm_doc.normalized_text, header_text)
         summary_cleaned = clean_summary_text(sections.get("summary", ""))
         if summary_cleaned and not profile.summary:
             profile.summary = summary_cleaned
 
         skills_text = sections.get("skills", "") or sections.get("technical_skills", "")
-        skills_accepted, skills_low_conf = extract_skills_with_evidence(skills_text, source_section="skills")
+        skills_accepted, skills_low_conf = extract_skills_with_evidence(
+            skills_text, source_section="skills", raw_full_text=norm_doc.original_text
+        )
         skills_list = sorted({s.canonical_name for s in skills_accepted})
         technical_skills = TechnicalSkills(technologies=skills_list)
 
@@ -376,22 +398,45 @@ class ResumeParserOrchestrator:
             )
         metrics["timings_ms"]["heuristic_parsing"] = round((time.perf_counter() - t2) * 1000, 2)
 
-        # Step 4: Assemble preliminary output and metadata
+        # Step 4: Assemble preliminary output and run Pre-Repair Multi-Layer Validation
         timestamp_str = datetime.now(timezone.utc).isoformat()
-        unresolved_blocks = {
+        unresolved_blocks: Dict[str, Any] = {
             "experience": exp_unresolved,
             "projects": proj_unresolved,
             "education": [],
             "skills": [s.model_dump() for s in skills_low_conf],
         }
+        if extracted.get("unresolved_ocr_pages"):
+            unresolved_blocks["ocr"] = [
+                {"page": p, "reason": "ocr_failed_or_unreadable"}
+                for p in extracted["unresolved_ocr_pages"]
+            ]
 
-        section_confidences = {
-            "profile": 1.0 if (profile.full_name and profile.email) else (0.7 if profile.email else 0.5),
-            "education": 0.9 if education else 0.0,
-            "skills": round(sum(s.confidence for s in skills_accepted) / max(1, len(skills_accepted)), 2) if skills_accepted else 0.0,
-            "experience": round(sum(getattr(r, "confidence", 0.75) for r in exp_records) / max(1, len(exp_records)), 2) if exp_records else 0.0,
-            "projects": round(sum(getattr(r, "confidence", 0.75) for r in proj_records) / max(1, len(proj_records)), 2) if proj_records else 0.0,
-        }
+        # Honest confidence scoring without arbitrary hardcoded defaults
+        section_confidences: Dict[str, float] = {}
+        if profile.full_name and profile.email:
+            section_confidences["profile"] = 1.0
+        elif profile.email or profile.full_name:
+            section_confidences["profile"] = 0.6
+        else:
+            section_confidences["profile"] = 0.0
+
+        section_confidences["education"] = 0.9 if education else 0.0
+        section_confidences["skills"] = (
+            round(sum(s.confidence for s in skills_accepted) / len(skills_accepted), 2)
+            if skills_accepted
+            else 0.0
+        )
+        section_confidences["experience"] = (
+            round(sum(r.confidence for r in exp_records) / len(exp_records), 2)
+            if exp_records
+            else 0.0
+        )
+        section_confidences["projects"] = (
+            round(sum(r.confidence for r in proj_records) / len(proj_records), 2)
+            if proj_records
+            else 0.0
+        )
 
         metadata = Metadata(
             schema_version=CURRENT_SCHEMA_VERSION,
@@ -409,6 +454,8 @@ class ResumeParserOrchestrator:
             ai_repairs=[],
             is_scanned_pdf=extracted.get("is_scanned", False),
             scanned_pages=extracted.get("scanned_pages", []),
+            ocr_applied=bool(extracted.get("ocr_applied", False)),
+            normalization_stats=norm_doc.stats,
         )
 
         output = ResumeOutput(
@@ -422,13 +469,23 @@ class ResumeParserOrchestrator:
             metadata=metadata,
         )
 
+        pre_val = validate_resume(
+            output,
+            original_text=norm_doc.original_text,
+            pages=norm_doc.pages,
+            section_confidences=section_confidences,
+        )
+        metrics["timings_ms"]["validation"] = pre_val.latency_ms
+        final_val = pre_val
+
         # Step 5: Selective AI Repair (Only in HYBRID_ACCURATE mode)
         ai_called = False
         ai_used = False
         if active_mode == ProcessingMode.HYBRID_ACCURATE:
             t_ai = time.perf_counter()
             canonical = LegacyResumeAdapter.to_canonical(output)
-            raw_full = extracted.get("text", "")
+            # Ground Gemini repair verification against untouched original_text
+            raw_full = norm_doc.original_text
 
             # If legacy llm_parser was explicitly mocked by a unit test, use mock llm
             is_mock_llm = hasattr(self, "llm_parser") and "Mock" in type(self.llm_parser).__name__
@@ -469,6 +526,13 @@ class ResumeParserOrchestrator:
                         ai_called = True
                         ai_used = bool(output.metadata.ai_used)
                         metrics["ai_invoked"] = True
+                        # Post-Repair 4-Layer Validation
+                        final_val = validate_resume(
+                            output,
+                            original_text=norm_doc.original_text,
+                            pages=norm_doc.pages,
+                            section_confidences=output.metadata.confidence,
+                        )
                     except Exception as exc:
                         logger.warning("Targeted AI repair failed: %s. Preserving local extraction.", exc)
                         metrics["ai_error"] = str(exc)
@@ -476,6 +540,26 @@ class ResumeParserOrchestrator:
             output.metadata.ai_called_for_projects_or_experience = ai_called
             output.metadata.ai_used = ai_used
             metrics["timings_ms"]["ai_invocation"] = round((time.perf_counter() - t_ai) * 1000, 2)
+
+        # Attach Validation & Provenance Telemetry
+        output.metadata.validation_status = final_val.status
+        output.metadata.status = "completed" if final_val.status == "validated" else "needs_review"
+        output.metadata.validation_summary = {
+            "is_valid": final_val.is_valid,
+            "status": final_val.status,
+            "issue_count": len(final_val.issues),
+            "unresolved_fields": final_val.unresolved_fields,
+            "issues": [i.model_dump() for i in final_val.issues[:25]],
+        }
+        output.metadata.provenance = [p.model_dump() for p in final_val.provenance]
+
+        metrics["normalization"] = norm_doc.stats
+        metrics["validation"] = {
+            "status": final_val.status,
+            "is_valid": final_val.is_valid,
+            "issues_count": len(final_val.issues),
+            "latency_ms": final_val.latency_ms,
+        }
 
         metrics["quality"] = {
             "sections_detected": sorted(sections.keys()),

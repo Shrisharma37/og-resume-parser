@@ -118,6 +118,11 @@ class Metadata(BaseModel):
     ai_repairs: List[Dict[str, Any]] = Field(default_factory=list)
     is_scanned_pdf: bool = False
     scanned_pages: List[int] = Field(default_factory=list)
+    ocr_applied: bool = False
+    validation_status: Optional[str] = None
+    validation_summary: Optional[Dict[str, Any]] = None
+    provenance: Optional[List[Dict[str, Any]]] = None
+    normalization_stats: Optional[Dict[str, Any]] = None
 
 class ResumeOutput(BaseModel):
     model_config = ConfigDict(extra="ignore")

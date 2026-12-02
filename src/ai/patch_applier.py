@@ -49,11 +49,22 @@ def apply_patches(
     profile = canonical_resume.profile
     contact = profile.contact
 
+    if isinstance(repair_request.targets, list):
+        authorized_keys = {
+            (t.entity_type, t.entity_index, f)
+            for t in repair_request.targets
+            for f in (t.fields + (["start_date", "end_date"] if "dates" in t.fields else []))
+        }
+    else:
+        authorized_keys = set()
+
     for entity in accepted_patches:
         e_type = entity.entity_type
         e_idx = entity.entity_index
 
         for fp in entity.fields:
+            if authorized_keys and (e_type, e_idx, fp.field) not in authorized_keys:
+                continue
             applied = False
             f_name = fp.field
             val = fp.value

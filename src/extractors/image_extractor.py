@@ -139,21 +139,45 @@ def preprocess_image_for_ocr(image: Any) -> Any:
     return image
 
 
-def extract_text_from_image(
+def _compute_tesseract_confidence(image: Any, custom_config: str) -> Optional[float]:
+    """
+    Extracts word-level Tesseract confidence scores when available.
+    Returns mean confidence normalized to 0.0-1.0, or None if unavailable.
+    """
+    if not PYTESSERACT_AVAILABLE or pytesseract is None or not find_tesseract_binary():
+        return None
+    try:
+        Output = getattr(pytesseract, "Output", None)
+        if Output is None or not hasattr(pytesseract, "image_to_data"):
+            return None
+        data = pytesseract.image_to_data(image, config=custom_config, output_type=Output.DICT)
+        if not isinstance(data, dict):
+            return None
+        confs = []
+        for c, txt in zip(data.get("conf", []), data.get("text", [])):
+            if not str(txt or "").strip():
+                continue
+            try:
+                c_val = float(c)
+                if c_val >= 0:
+                    confs.append(c_val)
+            except (TypeError, ValueError):
+                continue
+        if not confs:
+            return None
+        return round(sum(confs) / (len(confs) * 100.0), 3)
+    except Exception:
+        return None
+
+
+def extract_text_with_confidence(
     file_path_or_bytes: Union[str, Path, bytes],
     preprocess: bool = True,
     psm: int = 3,
-) -> str:
+) -> Tuple[str, Optional[float]]:
     """
-    Performs OCR on an image file or raw image bytes using Tesseract.
-    Args:
-        file_path_or_bytes: Path to image file or raw bytes.
-        preprocess: Whether to apply contrast and grayscale enhancement.
-        psm: Page segmentation mode (default 3: fully automatic page segmentation).
-    Returns:
-        Cleaned, extracted text string.
-    Raises:
-        RuntimeError: When Pillow, pytesseract, or Tesseract binary is unavailable.
+    Performs OCR on an image file or raw image bytes using Tesseract and returns
+    (cleaned_text, mean_confidence_0_to_1).
     """
     if not PILLOW_AVAILABLE or Image is None:
         raise RuntimeError("Pillow is required for image extraction. Please install 'pillow'.")
@@ -189,10 +213,26 @@ def extract_text_from_image(
             ) from ocr_err
         raise RuntimeError(f"Tesseract OCR extraction failed: {ocr_err}") from ocr_err
 
+    confidence = _compute_tesseract_confidence(image, custom_config)
+
     # Clean text artifacts
     cleaned_text = re.sub(r"\(cid:\d+\)", "•", raw_text)
     cleaned_text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", cleaned_text)
-    return cleaned_text.strip()
+    return cleaned_text.strip(), confidence
+
+
+def extract_text_from_image(
+    file_path_or_bytes: Union[str, Path, bytes],
+    preprocess: bool = True,
+    psm: int = 3,
+) -> str:
+    """
+    Performs OCR on an image file or raw image bytes using Tesseract.
+    Returns:
+        Cleaned, extracted text string.
+    """
+    text, _ = extract_text_with_confidence(file_path_or_bytes, preprocess=preprocess, psm=psm)
+    return text
 
 
 def extract_image_data(
@@ -211,15 +251,37 @@ def extract_image_data(
         data_bytes = bytes(file_path_or_bytes)
 
     extracted_text = extract_text_from_image(data_bytes, preprocess=True)
+    ocr_confidence: Optional[float] = None
+    if PILLOW_AVAILABLE and Image is not None and find_tesseract_binary():
+        try:
+            img_obj = Image.open(io.BytesIO(data_bytes))
+            img_obj = preprocess_image_for_ocr(img_obj)
+            ocr_confidence = _compute_tesseract_confidence(img_obj, "--psm 3 --oem 3")
+        except Exception:
+            ocr_confidence = None
+
     hyperlinks: Set[str] = set(re.findall(r"https?://[^\s,;)\]>\"']+", extracted_text))
+    has_readable = bool(extracted_text.strip())
 
     return {
         "text": extracted_text,
         "page_count": 1,
+        "page_texts": [extracted_text] if has_readable else [],
+        "pages": [
+            {
+                "page_number": 1,
+                "text": extracted_text,
+                "method": "ocr_tesseract" if has_readable else "failed",
+                "ocr_confidence": ocr_confidence,
+                "is_scanned": True,
+            }
+        ],
         "hyperlinks": hyperlinks,
-        "scanned_pages": [] if extracted_text.strip() else [0],
+        "scanned_pages": [] if has_readable else [0],
+        "unresolved_ocr_pages": [] if has_readable else [1],
         "ocr_applied": True,
-        "ocr_applied_pages": [0] if extracted_text.strip() else [],
+        "ocr_applied_pages": [0] if has_readable else [],
+        "ocr_confidence": ocr_confidence,
         "is_scanned": True,
         "file_name": filename,
         "file_hash": hashlib.sha256(data_bytes).hexdigest(),

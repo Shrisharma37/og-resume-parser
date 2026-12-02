@@ -1,0 +1,859 @@
+"""
+src/validation/resume_validator.py
+Four-layer resume validation engine designed for high-reliability placement pipelines:
+  Layer 1: Structural validation (types, required structures, schema version, unexpected keys).
+  Layer 2: Field-level validation (contact formats, separate CGPA/SGPA/%, 10th/12th isolation, dates, skills).
+  Layer 3: Semantic cross-field validation (chronology, swapped grades, tech leakage, institution-as-name).
+  Layer 4: Provenance validation (evidence tracing to original text, page lookup, method vs validation status).
+"""
+
+from __future__ import annotations
+
+import datetime
+import re
+import time
+from typing import Any, Dict, List, Literal, Optional, Set, Tuple, Union
+from pydantic import BaseModel, EmailStr, Field, HttpUrl, TypeAdapter, ValidationError
+
+from src.adapters.legacy_resume_adapter import LegacyResumeAdapter
+from src.domain_models import CanonicalResume
+from src.parsers.date_parser import _iso_to_comparable_bounds, validate_date_sequence, validate_date_value
+from src.schemas import (
+    CURRENT_SCHEMA_VERSION,
+    EducationItem,
+    Experience as LegacyExperience,
+    Metadata,
+    Profile as LegacyProfile,
+    Project as LegacyProject,
+    ResumeOutput,
+    TechnicalSkills,
+)
+
+_EMAIL_ADAPTER = TypeAdapter(EmailStr)
+_URL_ADAPTER = TypeAdapter(HttpUrl)
+
+_PHONE_FORBIDDEN_RE = re.compile(
+    r"^(?:\d{4}\s*[-–—]\s*\d{4}|\d{1,2}(?:\.\d+)?\s*/\s*10|\d{1,2}\s*%)$"
+)
+_INSTITUTION_KEYWORDS = {
+    "college", "university", "institute", "institution", "school", "academy",
+    "polytechnic", "engineering", "vidyalaya", "board",
+}
+_PLACEHOLDER_STRINGS = {
+    "unknown", "unknown company", "unknown project", "untitled", "untitled project",
+    "n/a", "na", "not specified", "not available", "none", "null", "company",
+    "achievements", "awards", "projects", "education", "skills", "certifications",
+}
+_ASPIRATIONAL_SKILL_PHRASE_RE = re.compile(
+    r"\b(?:interested\s+in\s+learning|currently\s+learning|eager\s+to\s+learn|"
+    r"want\s+to\s+learn|planning\s+to\s+learn|beginner\s+in)\b",
+    re.IGNORECASE,
+)
+
+
+class ValidationIssue(BaseModel):
+    layer: Literal["structural", "field", "semantic", "provenance"]
+    severity: Literal["error", "warning"]
+    field_path: str
+    message: str
+    value: Any = None
+
+
+class FieldProvenance(BaseModel):
+    field_path: str
+    value: Any
+    source_section: Optional[str] = None
+    evidence_snippet: Optional[str] = None
+    page_number: Optional[int] = None
+    extraction_method: Literal[
+        "python_heuristic", "python_regex", "ai_repair", "ocr_tesseract", "unknown"
+    ] = "python_heuristic"
+    validation_status: Literal[
+        "verified", "needs_review", "invalid", "unverified", "ai_repaired"
+    ] = "unverified"
+    extraction_confidence: Optional[float] = None
+    evidence_strength: Literal["exact", "normalized", "contextual", "none"] = "none"
+
+
+class ValidationReport(BaseModel):
+    is_structurally_valid: bool = True
+    is_valid: bool = True
+    status: Literal["validated", "needs_review", "invalid"] = "validated"
+    issues: List[ValidationIssue] = Field(default_factory=list)
+    unresolved_fields: List[str] = Field(default_factory=list)
+    provenance: List[FieldProvenance] = Field(default_factory=list)
+    latency_ms: float = 0.0
+
+
+def _collect_unexpected_fields(raw_dict: Dict[str, Any], model_cls: Any, prefix: str) -> List[ValidationIssue]:
+    issues: List[ValidationIssue] = []
+    allowed = set(model_cls.model_fields.keys())
+    if prefix == "":
+        allowed.update({"_id", "uploaded_at", "extra"})
+    for key in raw_dict.keys():
+        if key not in allowed:
+            issues.append(
+                ValidationIssue(
+                    layer="structural",
+                    severity="warning",
+                    field_path=f"{prefix}.{key}".lstrip("."),
+                    message=f"Unexpected or unsupported field '{key}'",
+                    value=raw_dict.get(key),
+                )
+            )
+    return issues
+
+
+def validate_structural(
+    resume_data: Union[ResumeOutput, CanonicalResume, Dict[str, Any]]
+) -> Tuple[Optional[ResumeOutput], Optional[CanonicalResume], List[ValidationIssue]]:
+    """
+    Layer 1: Structural Validation against ResumeOutput and CanonicalResume.
+    Checks required fields, types, nested structures, schema_version, and unexpected keys.
+    """
+    issues: List[ValidationIssue] = []
+    legacy_model: Optional[ResumeOutput] = None
+    canonical_model: Optional[CanonicalResume] = None
+
+    if isinstance(resume_data, ResumeOutput):
+        legacy_model = resume_data
+    elif isinstance(resume_data, CanonicalResume):
+        canonical_model = resume_data
+        try:
+            legacy_model = LegacyResumeAdapter.to_legacy(canonical_model)
+        except Exception as err:
+            issues.append(
+                ValidationIssue(
+                    layer="structural",
+                    severity="error",
+                    field_path="root",
+                    message=f"Canonical-to-legacy conversion failed: {err}",
+                )
+            )
+            return None, canonical_model, issues
+    elif isinstance(resume_data, dict):
+        # Check unexpected keys on root and sub-models before Pydantic extra='ignore' strips them
+        issues.extend(_collect_unexpected_fields(resume_data, ResumeOutput, ""))
+        if isinstance(resume_data.get("profile"), dict):
+            issues.extend(_collect_unexpected_fields(resume_data["profile"], LegacyProfile, "profile"))
+        if isinstance(resume_data.get("technical_skills"), dict):
+            issues.extend(_collect_unexpected_fields(resume_data["technical_skills"], TechnicalSkills, "technical_skills"))
+        if isinstance(resume_data.get("metadata"), dict):
+            issues.extend(_collect_unexpected_fields(resume_data["metadata"], Metadata, "metadata"))
+        for idx, edu_d in enumerate(resume_data.get("education") or []):
+            if isinstance(edu_d, dict):
+                issues.extend(_collect_unexpected_fields(edu_d, EducationItem, f"education[{idx}]"))
+        for idx, exp_d in enumerate(resume_data.get("experience") or []):
+            if isinstance(exp_d, dict):
+                issues.extend(_collect_unexpected_fields(exp_d, LegacyExperience, f"experience[{idx}]"))
+        for idx, proj_d in enumerate(resume_data.get("projects") or []):
+            if isinstance(proj_d, dict):
+                issues.extend(_collect_unexpected_fields(proj_d, LegacyProject, f"projects[{idx}]"))
+
+        data_copy = {k: v for k, v in resume_data.items() if k != "_id"}
+        try:
+            legacy_model = ResumeOutput.model_validate(data_copy)
+        except ValidationError as err:
+            for e in err.errors():
+                loc = ".".join(str(x) for x in e.get("loc", [])) or "root"
+                issues.append(
+                    ValidationIssue(
+                        layer="structural",
+                        severity="error",
+                        field_path=loc,
+                        message=e.get("msg", "Structural validation failed"),
+                    )
+                )
+            return None, None, issues
+    else:
+        issues.append(
+            ValidationIssue(
+                layer="structural",
+                severity="error",
+                field_path="root",
+                message=f"Unsupported type '{type(resume_data).__name__}'",
+            )
+        )
+        return None, None, issues
+
+    # Schema version verification
+    schema_ver = getattr(legacy_model.metadata, "schema_version", None)
+    if not schema_ver:
+        issues.append(
+            ValidationIssue(
+                layer="structural",
+                severity="warning",
+                field_path="metadata.schema_version",
+                message=f"Missing schema_version; expected '{CURRENT_SCHEMA_VERSION}'",
+            )
+        )
+    elif str(schema_ver) not in (CURRENT_SCHEMA_VERSION, "1.0"):
+        issues.append(
+            ValidationIssue(
+                layer="structural",
+                severity="warning",
+                field_path="metadata.schema_version",
+                message=f"Unsupported schema_version '{schema_ver}'",
+                value=schema_ver,
+            )
+        )
+
+    # CanonicalResume conversion check
+    if canonical_model is None:
+        try:
+            canonical_model = LegacyResumeAdapter.to_canonical(legacy_model)
+        except ValidationError as err:
+            for e in err.errors():
+                loc = ".".join(str(x) for x in e.get("loc", [])) or "canonical"
+                issues.append(
+                    ValidationIssue(
+                        layer="structural",
+                        severity="error",
+                        field_path=loc,
+                        message=f"CanonicalResume validation failed: {e.get('msg')}",
+                    )
+                )
+            return legacy_model, None, issues
+
+    return legacy_model, canonical_model, issues
+
+
+def validate_fields(
+    legacy: ResumeOutput,
+    canonical: Optional[CanonicalResume] = None,
+) -> List[ValidationIssue]:
+    """
+    Layer 2: Field-level domain validation across contact, education, experience, projects, and skills.
+    """
+    issues: List[ValidationIssue] = []
+    profile = legacy.profile
+
+    # 1. Contact validation
+    if profile.email:
+        try:
+            _EMAIL_ADAPTER.validate_python(profile.email.strip())
+        except ValidationError:
+            issues.append(
+                ValidationIssue(
+                    layer="field",
+                    severity="error",
+                    field_path="profile.email",
+                    message=f"Invalid email format '{profile.email}'",
+                    value=profile.email,
+                )
+            )
+
+    if profile.phone:
+        p_str = profile.phone.strip()
+        digits = re.findall(r"\d", p_str)
+        if _PHONE_FORBIDDEN_RE.match(p_str) or not (7 <= len(digits) <= 15):
+            issues.append(
+                ValidationIssue(
+                    layer="field",
+                    severity="error",
+                    field_path="profile.phone",
+                    message=f"Invalid phone number format '{p_str}'",
+                    value=p_str,
+                )
+            )
+
+    for url_field in ("linkedin_url", "github_url", "portfolio_url"):
+        val = getattr(profile, url_field, None)
+        if val:
+            url_str = str(val).strip()
+            normalized_url = url_str if url_str.startswith(("http://", "https://")) else f"https://{url_str}"
+            try:
+                _URL_ADAPTER.validate_python(normalized_url)
+            except ValidationError:
+                issues.append(
+                    ValidationIssue(
+                        layer="field",
+                        severity="error",
+                        field_path=f"profile.{url_field}",
+                        message=f"Invalid URL format '{url_str}'",
+                        value=url_str,
+                    )
+                )
+                continue
+            if url_field == "linkedin_url" and "linkedin.com" not in normalized_url.lower():
+                issues.append(
+                    ValidationIssue(
+                        layer="field",
+                        severity="warning",
+                        field_path="profile.linkedin_url",
+                        message="URL does not appear to be a LinkedIn URL",
+                        value=url_str,
+                    )
+                )
+            if url_field == "github_url" and "github.com" not in normalized_url.lower():
+                issues.append(
+                    ValidationIssue(
+                        layer="field",
+                        severity="warning",
+                        field_path="profile.github_url",
+                        message="URL does not appear to be a GitHub URL",
+                        value=url_str,
+                    )
+                )
+
+    # 2. Education field-level checks
+    current_year = datetime.date.today().year
+    can_edu_list = canonical.education if canonical else []
+    for idx, edu in enumerate(legacy.education):
+        prefix = f"education[{idx}]"
+        can_edu = can_edu_list[idx] if idx < len(can_edu_list) else None
+
+        seq_ok, seq_err = validate_date_sequence(
+            edu.start_date,
+            edu.end_date,
+            is_current=can_edu.is_current if can_edu else False,
+            is_expected=can_edu.is_expected if can_edu else False,
+        )
+        if not seq_ok and seq_err:
+            issues.append(
+                ValidationIssue(
+                    layer="field",
+                    severity="error",
+                    field_path=f"{prefix}.dates",
+                    message=seq_err,
+                    value={"start_date": edu.start_date, "end_date": edu.end_date},
+                )
+            )
+
+        # Validate grade bounds and kind separation (CGPA / SGPA / percentage)
+        if can_edu and can_edu.grade and can_edu.grade.value is not None:
+            g = can_edu.grade
+            if g.kind in ("cgpa", "sgpa") and g.value > 10.0:
+                issues.append(
+                    ValidationIssue(
+                        layer="field",
+                        severity="error",
+                        field_path=f"{prefix}.grade_or_gpa",
+                        message=f"{g.kind.upper()} value {g.value} exceeds max 10.0 scale",
+                        value=edu.grade_or_gpa,
+                    )
+                )
+            elif g.kind == "gpa":
+                max_scale = g.scale if g.scale else 10.0
+                if g.value > max_scale:
+                    issues.append(
+                        ValidationIssue(
+                            layer="field",
+                            severity="error",
+                            field_path=f"{prefix}.grade_or_gpa",
+                            message=f"GPA value {g.value} exceeds scale {max_scale}",
+                            value=edu.grade_or_gpa,
+                        )
+                    )
+            elif g.kind == "percentage" and not (0.0 <= g.value <= 100.0):
+                issues.append(
+                    ValidationIssue(
+                        layer="field",
+                        severity="error",
+                        field_path=f"{prefix}.grade_or_gpa",
+                        message=f"Percentage value {g.value} outside valid 0-100 range",
+                        value=edu.grade_or_gpa,
+                    )
+                )
+
+        # Ensure 10th and 12th markers are not mixed in a single entry
+        combined_deg = f"{edu.degree or ''} {edu.field_of_study or ''}".lower()
+        has_10 = bool(re.search(r"\b(?:10th|class\s*x|ssc|matriculation)\b", combined_deg))
+        has_12 = bool(re.search(r"\b(?:12th|class\s*xii|hsc|intermediate)\b", combined_deg))
+        if has_10 and has_12:
+            issues.append(
+                ValidationIssue(
+                    layer="field",
+                    severity="error",
+                    field_path=f"{prefix}.degree",
+                    message="Single education entry mixes 10th and 12th qualifications",
+                    value=edu.degree,
+                )
+            )
+
+        # Check expected vs completed graduation year
+        if edu.end_date and re.fullmatch(r"\d{4}", edu.end_date.strip()):
+            end_yr = int(edu.end_date.strip())
+            if end_yr > current_year and can_edu and not can_edu.is_expected and not can_edu.is_current:
+                issues.append(
+                    ValidationIssue(
+                        layer="field",
+                        severity="warning",
+                        field_path=f"{prefix}.end_date",
+                        message=f"Future graduation year '{end_yr}' should be treated as expected graduation",
+                        value=edu.end_date,
+                    )
+                )
+
+    # 3. Experience field-level checks
+    for idx, exp in enumerate(legacy.experience):
+        prefix = f"experience[{idx}]"
+        is_cur = bool(exp.end_date and exp.end_date.strip().lower() in ("present", "current", "now"))
+        seq_ok, seq_err = validate_date_sequence(exp.start_date, exp.end_date, is_current=is_cur)
+        if not seq_ok and seq_err:
+            issues.append(
+                ValidationIssue(
+                    layer="field",
+                    severity="error",
+                    field_path=f"{prefix}.dates",
+                    message=seq_err,
+                    value={"start_date": exp.start_date, "end_date": exp.end_date},
+                )
+            )
+
+        comp_low = (exp.company or "").strip().lower()
+        role_low = (exp.role or "").strip().lower()
+        if comp_low in _PLACEHOLDER_STRINGS and exp.company is not None:
+            issues.append(
+                ValidationIssue(
+                    layer="field",
+                    severity="warning",
+                    field_path=f"{prefix}.company",
+                    message=f"Suspicious or placeholder company name '{exp.company}'",
+                    value=exp.company,
+                )
+            )
+        if not comp_low and not role_low:
+            issues.append(
+                ValidationIssue(
+                    layer="field",
+                    severity="error",
+                    field_path=prefix,
+                    message="Experience entry has neither company nor role",
+                )
+            )
+
+    # 4. Projects field-level checks
+    for idx, proj in enumerate(legacy.projects):
+        prefix = f"projects[{idx}]"
+        p_title = (proj.title or proj.name or "").strip().lower()
+        if not p_title or p_title in _PLACEHOLDER_STRINGS:
+            issues.append(
+                ValidationIssue(
+                    layer="field",
+                    severity="warning",
+                    field_path=f"{prefix}.title",
+                    message=f"Project title missing or placeholder '{proj.title}'",
+                    value=proj.title,
+                )
+            )
+
+    # 5. Skills field-level checks (duplicates, proficiency, aspirational strings)
+    seen_skills: Set[str] = set()
+    for s_idx, skill_name in enumerate(legacy.technical_skills.technologies):
+        clean_sk = skill_name.strip()
+        sk_low = clean_sk.lower()
+        if sk_low in seen_skills:
+            issues.append(
+                ValidationIssue(
+                    layer="field",
+                    severity="warning",
+                    field_path=f"technical_skills.technologies[{s_idx}]",
+                    message=f"Duplicate skill '{clean_sk}' detected",
+                    value=clean_sk,
+                )
+            )
+        seen_skills.add(sk_low)
+
+        if _ASPIRATIONAL_SKILL_PHRASE_RE.search(clean_sk):
+            issues.append(
+                ValidationIssue(
+                    layer="field",
+                    severity="error",
+                    field_path=f"technical_skills.technologies[{s_idx}]",
+                    message=f"Aspirational phrase stored as skill '{clean_sk}'",
+                    value=clean_sk,
+                )
+            )
+
+    return issues
+
+
+def validate_semantic(
+    legacy: ResumeOutput,
+    canonical: Optional[CanonicalResume] = None,
+) -> List[ValidationIssue]:
+    """
+    Layer 3: Semantic cross-field validation.
+    Flags contradictions or likely mistakes for review rather than rejecting legitimate histories.
+    """
+    issues: List[ValidationIssue] = []
+
+    # 1. Name vs Institution/Company check
+    full_name = (legacy.profile.full_name or "").strip()
+    if full_name:
+        tokens = set(re.findall(r"\b[a-zA-Z]+\b", full_name.lower()))
+        if tokens & _INSTITUTION_KEYWORDS or full_name.lower() in _PLACEHOLDER_STRINGS:
+            issues.append(
+                ValidationIssue(
+                    layer="semantic",
+                    severity="warning",
+                    field_path="profile.full_name",
+                    message=f"Candidate name '{full_name}' resembles an institution or heading",
+                    value=full_name,
+                )
+            )
+
+    # 2. CGPA vs Percentage interchange detection
+    if canonical:
+        for idx, edu in enumerate(canonical.education):
+            if edu.grade and edu.grade.value is not None:
+                if edu.grade.kind == "percentage" and edu.grade.value <= 10.0:
+                    issues.append(
+                        ValidationIssue(
+                            layer="semantic",
+                            severity="warning",
+                            field_path=f"education[{idx}].grade_or_gpa",
+                            message=f"Suspicious low percentage ({edu.grade.value}%): possible CGPA/percentage interchange",
+                            value=edu.grade.raw,
+                        )
+                    )
+                if edu.grade.kind in ("cgpa", "sgpa") and edu.grade.value > 10.0:
+                    issues.append(
+                        ValidationIssue(
+                            layer="semantic",
+                            severity="warning",
+                            field_path=f"education[{idx}].grade_or_gpa",
+                            message=f"Suspicious CGPA ({edu.grade.value}): possible percentage/CGPA interchange",
+                            value=edu.grade.raw,
+                        )
+                    )
+
+        # 3. Cross-record Education degree level chronology (10th <= 12th <= Bachelors <= Masters <= PhD)
+        level_rank = {
+            "secondary": 1,
+            "higher_secondary": 2,
+            "diploma": 2,
+            "associate": 2,
+            "bachelors": 3,
+            "masters": 4,
+            "phd": 5,
+        }
+        dated_levels: List[Tuple[int, int, str, int]] = []
+        for idx, edu in enumerate(canonical.education):
+            rank = level_rank.get(edu.degree_level or "", 0)
+            if rank and edu.end_date:
+                dv = validate_date_value(edu.end_date)
+                bounds = _iso_to_comparable_bounds(dv.get("normalized_iso"), is_end=True)
+                if bounds:
+                    dated_levels.append((rank, bounds[0], edu.degree or edu.degree_level or "", idx))
+
+        for i in range(len(dated_levels)):
+            for j in range(i + 1, len(dated_levels)):
+                r1, y1, d1, idx1 = dated_levels[i]
+                r2, y2, d2, idx2 = dated_levels[j]
+                if r1 < r2 and y1 > y2:
+                    issues.append(
+                        ValidationIssue(
+                            layer="semantic",
+                            severity="warning",
+                            field_path=f"education[{idx1}].end_date",
+                            message=f"Lower degree '{d1}' ({y1}) ends after higher degree '{d2}' ({y2}); flagged for review",
+                            value={"lower": (d1, y1), "higher": (d2, y2)},
+                        )
+                    )
+                elif r1 > r2 and y1 < y2:
+                    issues.append(
+                        ValidationIssue(
+                            layer="semantic",
+                            severity="warning",
+                            field_path=f"education[{idx1}].end_date",
+                            message=f"Higher degree '{d1}' ({y1}) ends before lower degree '{d2}' ({y2}); flagged for review",
+                            value={"higher": (d1, y1), "lower": (d2, y2)},
+                        )
+                    )
+
+    # 4. Project technology isolation check (do not copy unrelated technologies)
+    for idx, proj in enumerate(legacy.projects):
+        if not proj.technologies:
+            continue
+        proj_blob = f"{proj.title or ''} {proj.name or ''} {proj.description or ''}".lower()
+        if not proj_blob.strip():
+            continue
+        # Only flag if proj.description is non-empty and tech has zero token presence anywhere in proj_blob
+        # Note: explicit 'Tech Stack:' lines are usually preserved in proj.technologies, so check if any other project had it
+        for tech in proj.technologies:
+            t_low = tech.strip().lower()
+            if len(t_low) >= 4 and t_low not in proj_blob:
+                # Allow common normalized synonyms e.g. 'aws' vs 'amazon web services', 'js' vs 'javascript'
+                alias_hit = (
+                    (t_low == "retrieval-augmented generation" and "rag" in proj_blob)
+                    or (t_low == "large language models" and "llm" in proj_blob)
+                    or (t_low == "natural language processing" and "nlp" in proj_blob)
+                    or (t_low == "computer vision" and ("cv" in proj_blob or "opencv" in proj_blob))
+                    or (t_low == "artificial intelligence" and ("ai" in proj_blob or "agent" in proj_blob))
+                )
+                if not alias_hit:
+                    # Also check if single words overlap significantly
+                    issues.append(
+                        ValidationIssue(
+                            layer="semantic",
+                            severity="warning",
+                            field_path=f"projects[{idx}].technologies",
+                            message=f"Technology '{tech}' lacks local evidence in project '{proj.title}'",
+                            value=tech,
+                        )
+                    )
+
+    # 5. Completely empty resume content check (prevent empty candidate marked as validated)
+    has_identity = bool(legacy.profile.full_name or legacy.profile.email or legacy.profile.phone)
+    has_content = bool(
+        legacy.education
+        or legacy.experience
+        or legacy.projects
+        or legacy.technical_skills.technologies
+    )
+    if not has_identity and not has_content:
+        issues.append(
+            ValidationIssue(
+                layer="semantic",
+                severity="error",
+                field_path="root",
+                message="Extracted resume contains neither candidate identity nor structured resume content",
+            )
+        )
+    elif not has_content:
+        issues.append(
+            ValidationIssue(
+                layer="semantic",
+                severity="warning",
+                field_path="root",
+                message="No education, experience, projects, or technical skills could be extracted",
+            )
+        )
+
+    return issues
+
+
+def _find_evidence_in_text(
+    value: Any,
+    original_text: str,
+    pages: Optional[List[Dict[str, Any]]] = None,
+) -> Tuple[Optional[str], Literal["exact", "normalized", "contextual", "none"], Optional[int]]:
+    """Traces an extracted field value back to the original document text and page number."""
+    if value is None:
+        return None, "none", None
+    val_str = str(value).strip()
+    if not val_str:
+        return None, "none", None
+
+    if not original_text:
+        return None, "none", None
+
+    page_num: Optional[int] = None
+    if pages:
+        for p in pages:
+            p_txt = p.get("original_text") or p.get("text") or ""
+            if val_str.lower() in p_txt.lower():
+                page_num = p.get("page_number")
+                break
+
+    # 1. Exact case-insensitive match in original text
+    idx = original_text.lower().find(val_str.lower())
+    if idx != -1:
+        start = max(0, idx - 25)
+        end = min(len(original_text), idx + len(val_str) + 25)
+        snippet = original_text[start:end].replace("\n", " ").strip()
+        return snippet, "exact", page_num
+
+    # 2. Whitespace/case-normalized match
+    norm_orig = re.sub(r"\s+", " ", original_text.lower())
+    norm_val = re.sub(r"\s+", " ", val_str.lower())
+    idx_norm = norm_orig.find(norm_val)
+    if idx_norm != -1:
+        start = max(0, idx_norm - 25)
+        end = min(len(norm_orig), idx_norm + len(norm_val) + 25)
+        return norm_orig[start:end].strip(), "normalized", page_num
+
+    # 3. Date token numeric anchor check (e.g. '2024-02' matching 'Feb 2024')
+    if re.fullmatch(r"\d{4}-\d{2}", val_str):
+        yr = val_str[:4]
+        if yr in original_text:
+            return yr, "contextual", page_num
+
+    return None, "none", page_num
+
+
+def build_and_validate_provenance(
+    legacy: ResumeOutput,
+    original_text: str = "",
+    issues: Optional[List[ValidationIssue]] = None,
+    pages: Optional[List[Dict[str, Any]]] = None,
+    section_confidences: Optional[Dict[str, Optional[float]]] = None,
+) -> List[FieldProvenance]:
+    """
+    Layer 4: Constructs traceable per-field provenance distinguishing Python-extracted,
+    OCR-extracted, AI-repaired, and unverified/needs_review fields.
+    """
+    issues = issues or []
+    error_paths = {iss.field_path for iss in issues if iss.severity == "error"}
+    warning_paths = {iss.field_path for iss in issues if iss.severity == "warning"}
+
+    # Build AI-repaired field map from metadata.ai_repairs
+    ai_repaired_map: Dict[str, Tuple[Optional[str], Optional[float]]] = {}
+    for repair_rec in legacy.metadata.ai_repairs or []:
+        for acc in repair_rec.get("accepted_fields", []):
+            e_type = acc.get("entity_type")
+            e_idx = acc.get("entity_index")
+            f_name = acc.get("field")
+            if e_type == "profile":
+                path = f"profile.{f_name}"
+            else:
+                base = "projects" if e_type == "project" else e_type
+                path = f"{base}[{e_idx}].{f_name}"
+            ai_repaired_map[path] = (acc.get("evidence"), acc.get("confidence"))
+
+    is_ocr_doc = bool(getattr(legacy.metadata, "ocr_applied", False))
+    default_method: Literal["python_heuristic", "ocr_tesseract"] = (
+        "ocr_tesseract" if is_ocr_doc else "python_heuristic"
+    )
+    confs = section_confidences or (legacy.metadata.confidence or {})
+
+    records: List[FieldProvenance] = []
+
+    def _add(path: str, val: Any, section: str, base_conf: Optional[float] = None) -> None:
+        if val is None or (isinstance(val, str) and not val.strip()):
+            return
+        if path in ai_repaired_map:
+            ev_snip, ai_conf = ai_repaired_map[path]
+            strength = "exact" if (ev_snip and original_text and ev_snip.lower() in original_text.lower()) else (
+                "contextual" if ev_snip else "none"
+            )
+            page_num = None
+            if pages and ev_snip:
+                for p in pages:
+                    if ev_snip.lower() in (p.get("original_text") or p.get("text") or "").lower():
+                        page_num = p.get("page_number")
+                        break
+            status: Literal["verified", "needs_review", "invalid", "unverified", "ai_repaired"] = (
+                "invalid" if path in error_paths else ("needs_review" if path in warning_paths else "ai_repaired")
+            )
+            records.append(
+                FieldProvenance(
+                    field_path=path,
+                    value=val,
+                    source_section=section,
+                    evidence_snippet=ev_snip,
+                    page_number=page_num,
+                    extraction_method="ai_repair",
+                    validation_status=status,
+                    extraction_confidence=ai_conf,
+                    evidence_strength=strength,
+                )
+            )
+            return
+
+        snip, strength, page_num = _find_evidence_in_text(val, original_text, pages)
+        if path in error_paths:
+            status = "invalid"
+        elif path in warning_paths:
+            status = "needs_review"
+        elif original_text and strength in ("exact", "normalized"):
+            status = "verified"
+        elif original_text and strength == "none":
+            status = "needs_review"
+        else:
+            status = "unverified"
+
+        records.append(
+            FieldProvenance(
+                field_path=path,
+                value=val,
+                source_section=section,
+                evidence_snippet=snip,
+                page_number=page_num,
+                extraction_method=default_method,
+                validation_status=status,
+                extraction_confidence=base_conf,
+                evidence_strength=strength,
+            )
+        )
+
+    prof_conf = confs.get("profile")
+    for f_name in ("full_name", "email", "phone", "location", "linkedin_url", "github_url", "portfolio_url"):
+        _add(f"profile.{f_name}", getattr(legacy.profile, f_name, None), "profile", prof_conf)
+
+    edu_conf = confs.get("education")
+    for idx, edu in enumerate(legacy.education):
+        _add(f"education[{idx}].institution", edu.institution, "education", edu_conf)
+        _add(f"education[{idx}].degree", edu.degree, "education", edu_conf)
+        _add(f"education[{idx}].grade_or_gpa", edu.grade_or_gpa, "education", edu_conf)
+
+    exp_conf = confs.get("experience")
+    for idx, exp in enumerate(legacy.experience):
+        _add(f"experience[{idx}].company", exp.company, "experience", exp_conf)
+        _add(f"experience[{idx}].role", exp.role, "experience", exp_conf)
+        _add(f"experience[{idx}].start_date", exp.start_date, "experience", exp_conf)
+        _add(f"experience[{idx}].end_date", exp.end_date, "experience", exp_conf)
+
+    proj_conf = confs.get("projects")
+    for idx, proj in enumerate(legacy.projects):
+        _add(f"projects[{idx}].title", proj.title or proj.name, "projects", proj_conf)
+
+    return records
+
+
+def validate_resume(
+    resume_data: Union[ResumeOutput, CanonicalResume, Dict[str, Any]],
+    original_text: str = "",
+    pages: Optional[List[Dict[str, Any]]] = None,
+    section_confidences: Optional[Dict[str, Optional[float]]] = None,
+) -> ValidationReport:
+    """
+    Executes all four validation layers (Structural -> Field -> Semantic -> Provenance)
+    and returns a structured ValidationReport.
+    """
+    t0 = time.perf_counter()
+    legacy, canonical, struct_issues = validate_structural(resume_data)
+
+    if legacy is None:
+        return ValidationReport(
+            is_structurally_valid=False,
+            is_valid=False,
+            status="invalid",
+            issues=struct_issues,
+            unresolved_fields=[i.field_path for i in struct_issues],
+            provenance=[],
+            latency_ms=round((time.perf_counter() - t0) * 1000, 3),
+        )
+
+    field_issues = validate_fields(legacy, canonical)
+    semantic_issues = validate_semantic(legacy, canonical)
+    all_issues = struct_issues + field_issues + semantic_issues
+
+    provenance = build_and_validate_provenance(
+        legacy,
+        original_text=original_text,
+        issues=all_issues,
+        pages=pages,
+        section_confidences=section_confidences,
+    )
+
+    has_errors = any(i.severity == "error" for i in all_issues)
+    has_warnings = any(i.severity == "warning" for i in all_issues)
+
+    # Check unresolved OCR pages or unresolved blocks
+    unresolved_blocks = getattr(legacy.metadata, "unresolved_blocks", None) or {}
+    has_unresolved_ocr = bool(unresolved_blocks.get("ocr"))
+    is_scanned_unrecovered = bool(getattr(legacy.metadata, "is_scanned_pdf", False)) and not getattr(legacy.metadata, "ocr_applied", False)
+
+    if has_errors:
+        status: Literal["validated", "needs_review", "invalid"] = "invalid"
+    elif has_warnings or has_unresolved_ocr or is_scanned_unrecovered:
+        status = "needs_review"
+    else:
+        status = "validated"
+
+    unresolved_fields = sorted({i.field_path for i in all_issues})
+    if has_unresolved_ocr:
+        unresolved_fields.append("metadata.unresolved_ocr_pages")
+
+    return ValidationReport(
+        is_structurally_valid=not any(i.severity == "error" and i.layer == "structural" for i in struct_issues),
+        is_valid=not has_errors,
+        status=status,
+        issues=all_issues,
+        unresolved_fields=unresolved_fields,
+        provenance=provenance,
+        latency_ms=round((time.perf_counter() - t0) * 1000, 3),
+    )

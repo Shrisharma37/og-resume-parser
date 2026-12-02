@@ -17,11 +17,12 @@ from bson import ObjectId
 from pymongo import MongoClient
 from pymongo.collection import Collection
 from pymongo.database import Database
-from pymongo.errors import ConnectionFailure, PyMongoError
+from pymongo.errors import ConnectionFailure, DuplicateKeyError, PyMongoError
 
 from src.adapters.legacy_resume_adapter import LegacyResumeAdapter
 from src.domain_models import CanonicalResume
 from src.schemas import CURRENT_SCHEMA_VERSION, ResumeOutput
+from src.validation.resume_validator import validate_resume
 
 logger = logging.getLogger(__name__)
 
@@ -127,46 +128,72 @@ class MongoDBClient:
         resume_data: Union[ResumeOutput, Dict[str, Any]],
         upsert_by_hash: bool = True,
         sync_candidate: bool = False,
+        reject_invalid: bool = True,
     ) -> Dict[str, Any]:
         """
-        Validates the resume data against the ResumeOutput Pydantic schema and
-        uploads it to MongoDB.
-
-        Args:
-            resume_data: Either a ResumeOutput Pydantic instance or a dictionary conforming to it.
-            upsert_by_hash: If True, documents with matching metadata.file_hash will be updated.
-            sync_candidate: If True, creates or updates candidate entity in candidates collection.
-
-        Returns:
-            Dict containing upload status, document ID, action taken, candidate_id, and metadata.
+        Runs 4-layer validation (structural, field-level, semantic, and provenance/post-AI)
+        on resume_data before persisting to MongoDB. Invalid schemas raise ValidationError;
+        invalid domain records are either rejected or flagged 'needs_review' without
+        polluting validated candidate master profiles.
         """
-        # Step 1: Validate against ResumeOutput schema
+        # Step 1: Layer 1 Structural validation against ResumeOutput schema
         if isinstance(resume_data, ResumeOutput):
             validated_model = resume_data
+            raw_for_check: Any = resume_data
         elif isinstance(resume_data, dict):
-            # Strip MongoDB internal _id if present during re-validation
             data_copy = {k: v for k, v in resume_data.items() if k != "_id"}
             validated_model = ResumeOutput.model_validate(data_copy)
+            raw_for_check = resume_data
         else:
             raise TypeError(
                 f"Expected ResumeOutput or dict, got {type(resume_data).__name__}"
             )
+
+        # Step 2: Run Layers 1-4 Multi-Layer Validation (includes post-AI checks if AI ran)
+        val_report = validate_resume(raw_for_check)
+        if not val_report.is_valid and reject_invalid:
+            err_msgs = "; ".join(
+                f"{iss.field_path}: {iss.message}"
+                for iss in val_report.issues
+                if iss.severity == "error"
+            )
+            raise ValueError(f"Resume failed domain/semantic validation: {err_msgs}")
 
         # Convert to strict JSON-compatible dictionary (handles datetime / urls cleanly)
         doc: Dict[str, Any] = json.loads(validated_model.model_dump_json())
         doc["uploaded_at"] = datetime.now(timezone.utc).isoformat()
         doc = _ensure_schema_version(doc)
 
-        file_hash = doc.get("metadata", {}).get("file_hash")
+        # Record validation status & unresolved fields in metadata
+        meta = doc.setdefault("metadata", {})
+        meta["validation_status"] = val_report.status
+        meta["validation_summary"] = {
+            "is_valid": val_report.is_valid,
+            "status": val_report.status,
+            "issue_count": len(val_report.issues),
+            "unresolved_fields": val_report.unresolved_fields,
+            "issues": [i.model_dump() for i in val_report.issues[:25]],
+        }
+        if not val_report.is_valid or val_report.status == "needs_review":
+            meta["status"] = "needs_review"
 
-        # Step 2: Upload or Upsert to MongoDB
+        file_hash = meta.get("file_hash")
+
+        # Step 3: Upload or Upsert to MongoDB with DuplicateKey race protection
         if upsert_by_hash and file_hash:
-            result = self.collection.update_one(
-                {"metadata.file_hash": file_hash},
-                {"$set": doc},
-                upsert=True,
-            )
-            if result.upserted_id:
+            try:
+                result = self.collection.update_one(
+                    {"metadata.file_hash": file_hash},
+                    {"$set": doc},
+                    upsert=True,
+                )
+            except DuplicateKeyError:
+                result = self.collection.update_one(
+                    {"metadata.file_hash": file_hash},
+                    {"$set": doc},
+                    upsert=False,
+                )
+            if getattr(result, "upserted_id", None):
                 doc_id = str(result.upserted_id)
                 action = "inserted"
             else:
@@ -178,9 +205,9 @@ class MongoDBClient:
             doc_id = str(insert_res.inserted_id)
             action = "inserted"
 
-        # Step 3: Synchronize Candidate Record if requested
+        # Step 4: Synchronize Candidate Record only if record passed critical validation
         candidate_id: Optional[str] = None
-        if sync_candidate and doc_id:
+        if sync_candidate and doc_id and val_report.is_valid:
             try:
                 cand_info = self.upsert_candidate_from_resume(doc, doc_id)
                 candidate_id = cand_info.get("candidate_id")
@@ -192,7 +219,8 @@ class MongoDBClient:
             "document_id": doc_id,
             "candidate_id": candidate_id,
             "action": action,
-            "file_name": doc.get("metadata", {}).get("file_name", ""),
+            "validation_status": val_report.status,
+            "file_name": meta.get("file_name", ""),
             "file_hash": file_hash,
             "candidate_name": doc.get("profile", {}).get("full_name"),
             "candidate_email": doc.get("profile", {}).get("email"),
@@ -382,11 +410,23 @@ class MongoDBClient:
 
         cand_doc = json.loads(updated_cand.model_dump_json())
 
-        res = self.candidates_collection.update_one(
-            {"candidate_id": cand_id},
-            {"$set": cand_doc},
-            upsert=True,
-        )
+        try:
+            res = self.candidates_collection.update_one(
+                {"candidate_id": cand_id},
+                {"$set": cand_doc},
+                upsert=True,
+            )
+        except DuplicateKeyError:
+            # Handle concurrent candidate creation race by re-merging against committed doc
+            committed = self.candidates_collection.find_one({"candidate_id": cand_id})
+            if committed:
+                updated_cand = merge_resume_into_candidate(committed, resume_data, resume_id)
+                cand_doc = json.loads(updated_cand.model_dump_json())
+            res = self.candidates_collection.update_one(
+                {"candidate_id": cand_id},
+                {"$set": cand_doc},
+                upsert=False,
+            )
 
         action = "inserted" if getattr(res, "upserted_id", None) else "updated"
         return {

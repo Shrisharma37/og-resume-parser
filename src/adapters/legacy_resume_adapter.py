@@ -58,9 +58,9 @@ def _infer_degree_level(degree_str: Optional[str]) -> Optional[DegreeLevel]:
         return "associate"
     if any(k in lower for k in ("diploma", "polytechnic")):
         return "diploma"
-    if any(k in lower for k in ("12th", "class xii", "higher secondary", "senior secondary", "hsc")):
+    if any(k in lower for k in ("12th", "class xii", "class 12", "10+2", "higher secondary", "senior secondary", "intermediate", "hsc")):
         return "higher_secondary"
-    if any(k in lower for k in ("10th", "class x", "secondary school", "ssc", "matriculation")):
+    if any(k in lower for k in ("10th", "class x", "class 10", "secondary school", "ssc", "matriculation")):
         return "secondary"
     return "other"
 
@@ -395,6 +395,12 @@ class LegacyResumeAdapter:
             unresolved_blocks=meta_dict.get("unresolved_blocks"),
             ai_repairs=meta_dict.get("ai_repairs", []),
             is_scanned_pdf=meta_dict.get("is_scanned_pdf", False),
+            scanned_pages=meta_dict.get("scanned_pages", []),
+            ocr_applied=meta_dict.get("ocr_applied", False),
+            validation_status=meta_dict.get("validation_status"),
+            validation_summary=meta_dict.get("validation_summary"),
+            provenance=meta_dict.get("provenance"),
+            normalization_stats=meta_dict.get("normalization_stats"),
         )
 
         return LegacyResumeOutput(

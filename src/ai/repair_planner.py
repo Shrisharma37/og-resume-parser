@@ -75,6 +75,7 @@ class RepairRequest(BaseModel):
     repair_id: str = Field(default_factory=lambda: uuid.uuid4().hex)
     targets: List[RepairTarget] = Field(default_factory=list)
     source_context: str
+    original_text: str = ""
     metadata: Dict[str, Any] = Field(default_factory=dict)
 
 
@@ -380,6 +381,7 @@ class RepairPlanner:
         return RepairRequest(
             targets=targets,
             source_context=bounded_context,
+            original_text=raw_text or bounded_context,
             metadata={
                 "target_count": len(targets),
                 "unresolved_experience_count": len(unresolved_exps),

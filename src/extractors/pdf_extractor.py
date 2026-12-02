@@ -119,11 +119,13 @@ def _extract_two_column_page_text(page: Any) -> Optional[str]:
     return "\n".join(line for line in chunks if line)
 
 
-def _extract_page_text_and_status(page: Any, page_num: int) -> Tuple[str, bool, bool]:
+def _extract_page_text_and_status(
+    page: Any, page_num: int
+) -> Tuple[str, bool, bool, str, Optional[float]]:
     """
     Extracts text for an individual PDF page with two-column layout awareness
     and selective OCR fallback when the page is scanned or low-density.
-    Returns: (extracted_text, is_scanned, ocr_applied)
+    Returns: (extracted_text, is_scanned, ocr_applied, method, ocr_confidence)
     """
     two_col_text = _extract_two_column_page_text(page)
     page_text = two_col_text if two_col_text else page.get_text("text", sort=True).strip()
@@ -142,7 +144,11 @@ def _extract_page_text_and_status(page: Any, page_num: int) -> Tuple[str, bool, 
     is_scanned = (is_low_density and has_images) or (len(page_text.strip()) < 15)
 
     ocr_applied = False
+    method = "native"
+    ocr_confidence: Optional[float] = None
+
     if is_scanned:
+        method = "failed"
         # 1. Attempt selective per-page OCR via PyMuPDF native Tesseract interface
         try:
             tp = page.get_textpage_ocr(dpi=150, full=True)
@@ -150,37 +156,45 @@ def _extract_page_text_and_status(page: Any, page_num: int) -> Tuple[str, bool, 
             if ocr_text and len(ocr_text) > len(page_text.strip()):
                 page_text = re.sub(r"\(cid:\d+\)", "•", ocr_text)
                 ocr_applied = True
-                is_scanned = False  # Successfully recovered via OCR
+                is_scanned = False
+                method = "ocr_pymupdf"
         except Exception as ocr_err:
             logger.debug("PyMuPDF selective OCR not available on page %d: %s", page_num, ocr_err)
 
-        # 2. Secondary fallback: render page pixmap and OCR via pytesseract
+        # 2. Secondary fallback: render page pixmap and OCR via pytesseract (includes word confidence)
         if not ocr_applied:
             try:
-                from src.extractors.image_extractor import extract_text_from_image, is_tesseract_available
+                from src.extractors.image_extractor import (
+                    extract_text_with_confidence,
+                    is_tesseract_available,
+                )
                 if is_tesseract_available():
                     pix = page.get_pixmap(dpi=150)
                     img_bytes = pix.tobytes("png")
-                    pytes_text = extract_text_from_image(img_bytes, preprocess=True)
+                    pytes_text, pytes_conf = extract_text_with_confidence(img_bytes, preprocess=True)
                     if pytes_text and len(pytes_text.strip()) > len(page_text.strip()):
                         page_text = re.sub(r"\(cid:\d+\)", "•", pytes_text)
                         ocr_applied = True
                         is_scanned = False
+                        method = "ocr_tesseract"
+                        ocr_confidence = pytes_conf
             except Exception as pytes_err:
                 logger.debug("Pytesseract fallback not available on page %d: %s", page_num, pytes_err)
 
-    return page_text, is_scanned, ocr_applied
+    return page_text, is_scanned, ocr_applied, method, ocr_confidence
 
 
 def _extract_with_pymupdf(file_bytes: bytes) -> Dict[str, Any]:
     """
     Extracts text using PyMuPDF's layout/column-aware reconstruction,
-    along with per-page selective OCR fallback and embedded hyperlinks.
+    along with per-page selective OCR fallback, page metadata, and embedded hyperlinks.
     """
     extracted_pages: List[str] = []
+    pages_meta: List[Dict[str, Any]] = []
     hyperlinks: Set[str] = set()
     scanned_pages: List[int] = []
     ocr_applied_pages: List[int] = []
+    unresolved_ocr_pages: List[int] = []
 
     with fitz.open(stream=file_bytes, filetype="pdf") as doc:
         page_count = len(doc)
@@ -190,11 +204,23 @@ def _extract_with_pymupdf(file_bytes: bytes) -> Dict[str, Any]:
                 if uri and uri.startswith(("http://", "https://", "mailto:")):
                     hyperlinks.add(uri.strip())
 
-            page_text, is_scanned, ocr_applied = _extract_page_text_and_status(page, page_num)
+            page_text, is_scanned, ocr_applied, method, ocr_conf = _extract_page_text_and_status(
+                page, page_num
+            )
             if is_scanned:
                 scanned_pages.append(page_num)
+                if method == "failed":
+                    unresolved_ocr_pages.append(page_num + 1)
             if ocr_applied:
                 ocr_applied_pages.append(page_num)
+
+            pages_meta.append({
+                "page_number": page_num + 1,
+                "text": page_text,
+                "method": method,
+                "ocr_confidence": ocr_conf,
+                "is_scanned": is_scanned,
+            })
 
             if page_text:
                 extracted_pages.append(page_text)
@@ -205,8 +231,11 @@ def _extract_with_pymupdf(file_bytes: bytes) -> Dict[str, Any]:
     return {
         "text": full_text,
         "page_count": page_count,
+        "page_texts": extracted_pages,
+        "pages": pages_meta,
         "hyperlinks": hyperlinks,
         "scanned_pages": scanned_pages,
+        "unresolved_ocr_pages": unresolved_ocr_pages,
         "ocr_applied": len(ocr_applied_pages) > 0,
         "ocr_applied_pages": ocr_applied_pages,
         "is_scanned": is_doc_scanned,
@@ -292,8 +321,13 @@ def extract_pdf_data(file_bytes: bytes, filename: str) -> Dict[str, Any]:
         "file_size": file_size,
         "file_name": filename,
         "page_count": result.get("page_count", 1),
+        "page_texts": result.get("page_texts", []),
+        "pages": result.get("pages", []),
         "scanned_pages": result.get("scanned_pages", []),
+        "unresolved_ocr_pages": result.get("unresolved_ocr_pages", []),
         "ocr_applied": result.get("ocr_applied", False),
+        "ocr_applied_pages": result.get("ocr_applied_pages", []),
+        "hyperlinks": hyperlinks,
     }
 
 

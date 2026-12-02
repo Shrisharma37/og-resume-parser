@@ -110,18 +110,21 @@ def test_full_pipeline_round_trip_with_repair_and_mongomock():
     assert result.profile.email == "jane.doe@example.com"
     assert "Python" in result.technical_skills.technologies
 
-    # Verify AI repair filled missing location and company
+    # Verify AI repair filled missing company and protected already-extracted location
     assert result.profile.location == "Austin, Texas, United States"
     assert len(result.experience) >= 1
     assert result.experience[0].company == "CloudScale Inc"
 
-    # Verify telemetry in metadata
+    # Verify telemetry in metadata: company accepted, unrequested location patch safely rejected
     assert result.metadata.schema_version == CURRENT_SCHEMA_VERSION
     assert result.metadata.ai_used is True
     assert len(result.metadata.ai_repairs) == 1
     rep_entry = result.metadata.ai_repairs[0]
     assert rep_entry["repair_id"] is not None and len(rep_entry["repair_id"]) >= 16
-    assert len(rep_entry["accepted_fields"]) == 2
+    assert len(rep_entry["accepted_fields"]) == 1
+    assert rep_entry["accepted_fields"][0]["field"] == "company"
+    assert len(rep_entry["rejected_fields"]) == 1
+    assert rep_entry["rejected_fields"][0]["field"] == "location"
 
     # Verify mongomock upload and retrieval round-trip
     db_client = MongoDBClient(uri="mongodb://localhost:27017")

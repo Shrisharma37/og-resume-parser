@@ -86,18 +86,24 @@ class GeminiRepairClient:
     def repair(self, request: RepairRequest) -> RepairResponse:
         """
         Submits targeted repair targets to Gemini and parses the structured response.
-        Retries up to 2 times on invalid JSON or transient API errors.
+        Retries up to 2 times on invalid JSON or transient API errors, fails safely on
+        auth/rate-limit/timeout/malformed errors without crashing or inventing fields.
         """
         if not self.is_available():
             return RepairResponse(
                 repair_id=request.repair_id,
                 patches=[],
-                unresolved=[{"error": "Gemini client is not initialized or unavailable"}],
+                unresolved=[
+                    UnresolvedItem(
+                        field="__ai_client__",
+                        reason="Gemini client unavailable or API key not configured",
+                    )
+                ],
             )
 
         prompt = self._build_prompt(request)
         max_retries = 2
-        last_error = None
+        last_error: Optional[Exception] = None
         t_start = time.perf_counter()
 
         for attempt in range(max_retries + 1):
@@ -108,11 +114,14 @@ class GeminiRepairClient:
                     config=types.GenerateContentConfig(
                         response_mime_type="application/json",
                         response_schema=RepairResponse,
-                        temperature=0.1,
+                        temperature=0.0,
                     ) if types else None,
                 )
 
                 raw_text = response.text if hasattr(response, "text") else str(response)
+                if not raw_text or not str(raw_text).strip():
+                    raise ValueError("Empty response received from Gemini")
+
                 validated = RepairResponse.model_validate_json(raw_text)
                 validated.repair_id = request.repair_id
                 validated.latency_ms = round((time.perf_counter() - t_start) * 1000, 2)
@@ -126,15 +135,27 @@ class GeminiRepairClient:
 
             except Exception as exc:
                 last_error = exc
-                logger.warning("Gemini repair attempt %d failed: %s", attempt + 1, str(exc))
+                err_msg = str(exc)
+                err_low = err_msg.lower()
+                logger.warning("Gemini repair attempt %d failed: %s", attempt + 1, err_msg)
+
+                # Do not retry permanent authentication / permission errors
+                if any(tok in err_low for tok in ("401", "403", "api key not valid", "permission_denied", "unauthenticated")):
+                    break
+
                 if attempt < max_retries:
                     time.sleep(1.0 * (2 ** attempt))
 
-        # Exhausted retries: fail safely without raising or leaking
+        # Exhausted retries or hit fatal error: fail safely without raising or leaking
         return RepairResponse(
             repair_id=request.repair_id,
             patches=[],
-            unresolved=[{"error": f"Repair failed after retries: {str(last_error)}"}],
+            unresolved=[
+                UnresolvedItem(
+                    field="__ai_client__",
+                    reason=f"Repair failed safely: {type(last_error).__name__}: {str(last_error)}",
+                )
+            ],
             latency_ms=round((time.perf_counter() - t_start) * 1000, 2),
         )
 

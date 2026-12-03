@@ -273,6 +273,17 @@ def test_non_verbatim_semantic_authentication_from_login_and_rbac():
     assert p.technology_evidence["Authentication"][0]["match_type"] == "semantic"
 
 
+def test_unheaded_project_description_sentences_extract_body_skills_without_title_misclassification():
+    p1 = parse_projects("Built a web application using React.js, Spring Boot and PostgreSQL.")
+    assert len(p1) == 1
+    assert {"React", "Spring Boot", "PostgreSQL"}.issubset(set(p1[0].technologies))
+
+    p2 = parse_projects("Created REST API endpoints using FastAPI.")
+    assert len(p2) == 1
+    assert "FastAPI" in p2[0].technologies
+    assert "API Development" in p2[0].technologies
+
+
 def test_corpus_grounding_rejects_ungrounded_semantic_matches():
     accepted, low_conf = extract_skills_with_evidence(
         "Created REST API endpoints using FastAPI.",

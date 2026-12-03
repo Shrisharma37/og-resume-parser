@@ -301,6 +301,25 @@ def _enrich_project_technologies(proj: Project) -> List[str]:
     return ordered
 
 
+_PROJECT_SENTENCE_VERB_RE = re.compile(
+    r"^(?:Built|Created|Developed|Designed|Implemented|Engineered|Architected|Worked|Integrated|Planning|Automated|Deployed|Maintained|Used)\s+",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_project_sentence(line: str) -> bool:
+    """Returns True when a line reads like a descriptive sentence rather than a project title."""
+    s = line.strip()
+    if not s:
+        return False
+    has_header_sep = any(sep in s for sep in (" | ", " – ", " — ", " · "))
+    if has_header_sep and len(s) <= 90:
+        return False
+    if s.endswith(".") or len(s.split()) > 8 or _PROJECT_SENTENCE_VERB_RE.match(s):
+        return True
+    return False
+
+
 def _looks_like_project_header(line: str) -> bool:
     if line.endswith(".") or len(line.split()) > 8:
         return False
@@ -458,6 +477,15 @@ def parse_projects_candidates(
 
         starts_new_project = False
         if not current_candidate:
+            if _looks_like_project_sentence(line):
+                current_candidate = ProjectCandidate(
+                    raw_lines=[line],
+                    name=None,
+                    highlights=[clean_text],
+                    link=line_link,
+                )
+                last_was_bullet = True
+                continue
             starts_new_project = True
         elif current_candidate.name and (current_candidate.highlights or current_candidate.role) and _looks_like_project_header(line):
             starts_new_project = True
@@ -510,7 +538,12 @@ def parse_projects_candidates(
         # Promote first highlight if title was generic or absent and candidate highlight looks like a title
         if (not cand.name or cand.name.lower() in _GENERIC_TITLES) and cand.highlights:
             first_h = cand.highlights[0].strip()
-            if len(first_h) <= 80 and not _URL_RE.fullmatch(first_h) and first_h.lower() not in _GENERIC_TITLES:
+            if (
+                len(first_h) <= 80
+                and not _URL_RE.fullmatch(first_h)
+                and first_h.lower() not in _GENERIC_TITLES
+                and not _looks_like_project_sentence(first_h)
+            ):
                 cand.name = first_h
                 cand.highlights = cand.highlights[1:]
 

@@ -1,0 +1,91 @@
+{
+  "sample_id": "syn_06_docx_semantic_multi_project",
+  "resume_path": "benchmark/resumes/synthetic/docx/syn_06_docx_semantic_multi_project.docx",
+  "file_type": "docx",
+  "layout_type": "single_column",
+  "is_synthetic": true,
+  "verified_by": "benchmark_author",
+  "verified_at": "2026-12-03",
+  "expected_ocr": {
+    "requires_ocr": false,
+    "expected_page_count": 1
+  },
+  "profile": {
+    "full_name": "Neha Sharma",
+    "email": "neha.sharma@example.com",
+    "phone": "+91 9000000061",
+    "location": null,
+    "linkedin_url": null,
+    "github_url": null
+  },
+  "education": [],
+  "experience": [],
+  "projects": [
+    {
+      "title": "OrderHub — Order Management Service",
+      "role": null,
+      "expected_technologies": [
+        "Django",
+        "PostgreSQL",
+        "API Development"
+      ]
+    },
+    {
+      "title": "AccessGate",
+      "role": null,
+      "expected_technologies": [
+        "Authentication"
+      ]
+    }
+  ],
+  "skills": {
+    "technical_skills": [
+      "Python",
+      "Django",
+      "PostgreSQL",
+      "API Development",
+      "Authentication"
+    ],
+    "non_technical_skills": [],
+    "contextual_skills": [
+      {
+        "skill": "API Development",
+        "expected_source_section": "projects",
+        "expected_evidence_substrings": [
+          "REST API endpoints"
+        ]
+      },
+      {
+        "skill": "Authentication",
+        "expected_source_section": "projects",
+        "expected_evidence_substrings": [
+          "user authentication",
+          "role-based access control"
+        ]
+      }
+    ],
+    "forbidden_skills": [
+      {
+        "skill": "Kubernetes",
+        "reason": "negated",
+        "mention_text": "Never used Kubernetes"
+      },
+      {
+        "skill": "C",
+        "reason": "unrelated_context",
+        "mention_text": "Project C / Grade C"
+      },
+      {
+        "skill": "JWT",
+        "reason": "absent",
+        "mention_text": null
+      }
+    ]
+  },
+  "expected_absent_fields": [
+    "profile.location",
+    "education",
+    "experience"
+  ],
+  "notes": "Validates standalone multi-project boundaries, semantic skills, negated Kubernetes, and Project C / Grade C traps."
+}

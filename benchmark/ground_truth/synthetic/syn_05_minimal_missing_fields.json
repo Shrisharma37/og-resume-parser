@@ -1,0 +1,62 @@
+{
+  "sample_id": "syn_05_minimal_missing_fields",
+  "resume_path": "benchmark/resumes/synthetic/pdf/syn_05_minimal_missing_fields.pdf",
+  "file_type": "pdf",
+  "layout_type": "minimal_sparse",
+  "is_synthetic": true,
+  "verified_by": "benchmark_author",
+  "verified_at": "2026-12-03",
+  "expected_ocr": {
+    "requires_ocr": false,
+    "expected_page_count": 1
+  },
+  "profile": {
+    "full_name": "Deepak Joshi",
+    "email": "deepak.joshi@example.com",
+    "phone": null,
+    "location": "Bengaluru, India",
+    "linkedin_url": null,
+    "github_url": null
+  },
+  "education": [
+    {
+      "institution": "Visvesvaraya Technological University",
+      "degree": "B.E.",
+      "field_of_study": "Information Science",
+      "start_date": "2021",
+      "end_date": "2025",
+      "grade_or_gpa": "8.1/10"
+    }
+  ],
+  "experience": [],
+  "projects": [],
+  "skills": {
+    "technical_skills": [
+      "Java",
+      "SQL",
+      "Git"
+    ],
+    "non_technical_skills": [],
+    "contextual_skills": [],
+    "forbidden_skills": [
+      {
+        "skill": "Spring Boot",
+        "reason": "absent",
+        "mention_text": null
+      },
+      {
+        "skill": "Python",
+        "reason": "absent",
+        "mention_text": null
+      }
+    ]
+  },
+  "expected_absent_fields": [
+    "profile.phone",
+    "profile.linkedin_url",
+    "profile.github_url",
+    "experience",
+    "projects"
+  ],
+  "notes": "Intentionally omits phone, social URLs, experience, and projects; validates missing-info abstention."
+}

@@ -1,0 +1,127 @@
+{
+  "sample_id": "syn_01_single_col_backend",
+  "resume_path": "benchmark/resumes/synthetic/pdf/syn_01_single_col_backend.pdf",
+  "file_type": "pdf",
+  "layout_type": "single_column",
+  "is_synthetic": true,
+  "verified_by": "benchmark_author",
+  "verified_at": "2026-12-03",
+  "expected_ocr": {
+    "requires_ocr": false,
+    "expected_page_count": 1
+  },
+  "profile": {
+    "full_name": "Rohan Verma",
+    "email": "rohan.verma@example.com",
+    "phone": "+1-555-0141",
+    "location": "Austin, TX",
+    "linkedin_url": "https://linkedin.com/in/rohan-verma-dev",
+    "github_url": "https://github.com/rohanvermadev"
+  },
+  "education": [
+    {
+      "institution": "University of Texas at Austin",
+      "degree": "B.S.",
+      "field_of_study": "Computer Science",
+      "start_date": "2019",
+      "end_date": "2023",
+      "grade_or_gpa": "3.82/4.0"
+    }
+  ],
+  "experience": [
+    {
+      "company": "CloudScale Labs",
+      "role": "Backend Engineer",
+      "experience_type": "full_time",
+      "start_date": "2023-07",
+      "end_date": "Present",
+      "expected_technologies": [
+        "FastAPI",
+        "PostgreSQL",
+        "API Development",
+        "Authentication"
+      ]
+    },
+    {
+      "company": "Nimbus Systems",
+      "role": "Software Engineering Intern",
+      "experience_type": "internship",
+      "start_date": "2022-05",
+      "end_date": "2022-08",
+      "expected_technologies": [
+        "Python",
+        "pytest",
+        "Unit Testing"
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "title": "LedgerFlow — Transaction Audit Engine",
+      "role": null,
+      "expected_technologies": [
+        "Go",
+        "PostgreSQL"
+      ]
+    }
+  ],
+  "skills": {
+    "technical_skills": [
+      "Python",
+      "Go",
+      "SQL",
+      "FastAPI",
+      "Docker",
+      "PostgreSQL",
+      "Git",
+      "pytest",
+      "API Development",
+      "Authentication",
+      "Unit Testing"
+    ],
+    "non_technical_skills": [],
+    "contextual_skills": [
+      {
+        "skill": "API Development",
+        "expected_source_section": "experience",
+        "expected_evidence_substrings": [
+          "REST API endpoints"
+        ]
+      },
+      {
+        "skill": "Authentication",
+        "expected_source_section": "experience",
+        "expected_evidence_substrings": [
+          "user authentication",
+          "role-based access control"
+        ]
+      },
+      {
+        "skill": "Unit Testing",
+        "expected_source_section": "experience",
+        "expected_evidence_substrings": [
+          "unit tests"
+        ]
+      }
+    ],
+    "forbidden_skills": [
+      {
+        "skill": "Redis",
+        "reason": "negated",
+        "mention_text": "without using Redis"
+      },
+      {
+        "skill": "Rust",
+        "reason": "aspirational",
+        "mention_text": "Eager to learn Rust"
+      },
+      {
+        "skill": "Kubernetes",
+        "reason": "absent",
+        "mention_text": null
+      }
+    ]
+  },
+  "expected_absent_fields": [],
+  "notes": "Tests standard single-column backend PDF with negated Redis and aspirational Rust."
+}

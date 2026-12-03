@@ -1,0 +1,88 @@
+{
+  "sample_id": "syn_07_non_technical_leadership",
+  "resume_path": "benchmark/resumes/synthetic/pdf/syn_07_non_technical_leadership.pdf",
+  "file_type": "pdf",
+  "layout_type": "single_column",
+  "is_synthetic": true,
+  "verified_by": "benchmark_author",
+  "verified_at": "2026-12-03",
+  "expected_ocr": {
+    "requires_ocr": false,
+    "expected_page_count": 1
+  },
+  "profile": {
+    "full_name": "Siddharth Menon",
+    "email": "siddharth.menon@example.org",
+    "phone": "+91 9000000071",
+    "location": "Pune, India",
+    "linkedin_url": null,
+    "github_url": null
+  },
+  "education": [
+    {
+      "institution": "Symbiosis Institute of Technology",
+      "degree": "B.Tech",
+      "field_of_study": "Computer Science",
+      "start_date": "2020",
+      "end_date": "2024",
+      "grade_or_gpa": "8.4/10"
+    }
+  ],
+  "experience": [
+    {
+      "company": "InsightGrid Analytics",
+      "role": "Business Data Analyst",
+      "experience_type": "full_time",
+      "start_date": "2024-06",
+      "end_date": "Present",
+      "expected_technologies": [
+        "SQL",
+        "Pandas",
+        "Tableau"
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "title": "Customer Churn Cohort Study",
+      "role": null,
+      "expected_technologies": [
+        "SQL",
+        "Python"
+      ]
+    }
+  ],
+  "skills": {
+    "technical_skills": [
+      "Python",
+      "SQL",
+      "Pandas",
+      "Tableau",
+      "Excel"
+    ],
+    "non_technical_skills": [
+      "Stakeholder Management",
+      "Team Leadership",
+      "Agile Scrum",
+      "Public Speaking"
+    ],
+    "contextual_skills": [],
+    "forbidden_skills": [
+      {
+        "skill": "Power BI",
+        "reason": "absent",
+        "mention_text": null
+      },
+      {
+        "skill": "Spark",
+        "reason": "absent",
+        "mention_text": null
+      }
+    ]
+  },
+  "expected_absent_fields": [
+    "profile.linkedin_url",
+    "profile.github_url"
+  ],
+  "notes": "Verifies separation of technical tools vs non-technical leadership/communication skills."
+}

@@ -1,0 +1,92 @@
+{
+  "sample_id": "syn_08_docx_nonstandard_headers",
+  "resume_path": "benchmark/resumes/synthetic/docx/syn_08_docx_nonstandard_headers.docx",
+  "file_type": "docx",
+  "layout_type": "nonstandard_headers",
+  "is_synthetic": true,
+  "verified_by": "benchmark_author",
+  "verified_at": "2026-12-03",
+  "expected_ocr": {
+    "requires_ocr": false,
+    "expected_page_count": 1
+  },
+  "profile": {
+    "full_name": "Meera Deshpande",
+    "email": "meera.deshpande@example.com",
+    "phone": "+91 9000000081",
+    "location": "Hyderabad, India",
+    "linkedin_url": null,
+    "github_url": null
+  },
+  "education": [
+    {
+      "institution": "Jawaharlal Nehru Technological University",
+      "degree": "B.Tech",
+      "field_of_study": "ECE",
+      "start_date": "2018",
+      "end_date": "2022",
+      "grade_or_gpa": "82%"
+    }
+  ],
+  "experience": [
+    {
+      "company": "Swift Corp",
+      "role": "Software Engineer",
+      "experience_type": "full_time",
+      "start_date": "2022-07",
+      "end_date": "Present",
+      "expected_technologies": [
+        "Java",
+        "Spring Boot",
+        "MySQL"
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "title": "Invoice Reconciliation Tool",
+      "role": null,
+      "expected_technologies": [
+        "Java",
+        "API Development"
+      ]
+    }
+  ],
+  "skills": {
+    "technical_skills": [
+      "Java",
+      "Spring Boot",
+      "MySQL",
+      "Git",
+      "REST API",
+      "API Development"
+    ],
+    "non_technical_skills": [],
+    "contextual_skills": [
+      {
+        "skill": "API Development",
+        "expected_source_section": "projects",
+        "expected_evidence_substrings": [
+          "REST endpoints"
+        ]
+      }
+    ],
+    "forbidden_skills": [
+      {
+        "skill": "Swift",
+        "reason": "unrelated_context",
+        "mention_text": "Swift Corp"
+      },
+      {
+        "skill": "Docker",
+        "reason": "ambiguous_hedge",
+        "mention_text": "Familiar with Docker-related"
+      }
+    ]
+  },
+  "expected_absent_fields": [
+    "profile.linkedin_url",
+    "profile.github_url"
+  ],
+  "notes": "Tests non-standard section headers, company name 'Swift Corp' vs Swift language, and '-related' hedge."
+}

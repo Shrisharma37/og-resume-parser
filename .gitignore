@@ -36,3 +36,10 @@ dist/
 *.tmp
 .DS_Store
 Thumbs.db
+
+# Real-world benchmark resumes, verified ground truth, and real reports (privacy protection)
+benchmark/resumes/real_anonymized/*
+!benchmark/resumes/real_anonymized/.gitkeep
+benchmark/ground_truth/real_anonymized/*
+!benchmark/ground_truth/real_anonymized/.gitkeep
+benchmark/reports/real_*

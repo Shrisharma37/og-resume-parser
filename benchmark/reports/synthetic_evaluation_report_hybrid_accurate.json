@@ -1,0 +1,3225 @@
+{
+  "benchmark_scope": "synthetic_framework_validation",
+  "warning": "SYNTHETIC FRAMEWORK VALIDATION ONLY — Do not interpret synthetic scores as real-world parsing accuracy.",
+  "mode": "hybrid_accurate",
+  "generated_at": "2026-12-03T15:24:38.245599+00:00",
+  "tesseract_available": false,
+  "counts": {
+    "total_resumes": 10,
+    "parsed_successfully": 8,
+    "non_ocr_resumes": 8,
+    "non_ocr_parsed_successfully": 8,
+    "ocr_succeeded": 0,
+    "ocr_unavailable": 2,
+    "genuine_parsing_failures": 0
+  },
+  "metrics": {
+    "overall_parsing_success_rate": 0.8,
+    "non_ocr_parsing_success_rate": 1.0,
+    "name_extraction_accuracy": {
+      "accuracy": 0.875,
+      "correct": 7,
+      "total_expected": 8
+    },
+    "email_extraction_accuracy": {
+      "accuracy": 1.0,
+      "correct": 8,
+      "total_expected": 8
+    },
+    "phone_extraction_accuracy": {
+      "accuracy": 0.8571,
+      "correct": 6,
+      "total_expected": 7
+    },
+    "education": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "tp": 11,
+      "fp": 0,
+      "fn": 0
+    },
+    "experience": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "tp": 8,
+      "fp": 0,
+      "fn": 0
+    },
+    "projects": {
+      "precision": 1.0,
+      "recall": 0.9,
+      "f1": 0.9474,
+      "tp": 9,
+      "fp": 0,
+      "fn": 1
+    },
+    "skills": {
+      "precision": 0.9322,
+      "recall": 0.9483,
+      "f1": 0.9402,
+      "tp": 55,
+      "fp": 4,
+      "fn": 3
+    },
+    "unsupported_skill_extraction_rate": {
+      "rate": 0.0339,
+      "unsupported_extracted_skills": 2,
+      "total_extracted_skills": 59
+    },
+    "forbidden_skill_leakage_rate": {
+      "rate": 0.0,
+      "leaked_count": 0,
+      "total_forbidden_traps": 17,
+      "total_dataset_traps": 19,
+      "excluded_ocr_unavailable_traps": 2
+    },
+    "evidence_grounding": {
+      "traceability_accuracy": 0.9509,
+      "semantic_support_accuracy": 0.9509,
+      "combined_grounding_accuracy": 0.9509,
+      "traceable_count": 155,
+      "semantic_support_count": 155,
+      "grounded_count": 155,
+      "total_checks": 163
+    },
+    "missing_info_abstention": {
+      "correctly_abstained_absent_units": 5,
+      "false_fabrications_on_missing": []
+    }
+  },
+  "ai_telemetry_summary": {
+    "ai_client_available": false,
+    "execution_status": "ai_client_unavailable",
+    "planned_repair_targets": 21,
+    "ai_invoked_resumes": 0,
+    "ai_used_resumes": 0,
+    "ai_repairs_accepted": 0,
+    "ai_repairs_rejected": 0,
+    "ai_errors_count": 0,
+    "ai_errors": []
+  },
+  "per_resume": [
+    {
+      "sample_id": "syn_01_single_col_backend",
+      "file_type": "pdf",
+      "layout_type": "single_column",
+      "is_synthetic": true,
+      "requires_ocr": false,
+      "tesseract_available": false,
+      "parse_outcome": "success",
+      "ocr_status": "not_required",
+      "error_message": null,
+      "latency_ms": 51.58,
+      "ai_telemetry": {
+        "ai_client_available": false,
+        "planned_repair_targets": 1,
+        "ai_invoked": false,
+        "ai_used": false,
+        "ai_repairs_accepted": 0,
+        "ai_repairs_rejected": 0,
+        "ai_error": null,
+        "ai_status": "ai_client_unavailable"
+      },
+      "field_comparisons": [
+        {
+          "sample_id": "syn_01_single_col_backend",
+          "field": "profile.full_name",
+          "expected": "Rohan Verma",
+          "extracted": "Rohan Verma",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "Rohan Verma rohan.verma@example.com"
+        },
+        {
+          "sample_id": "syn_01_single_col_backend",
+          "field": "profile.email",
+          "expected": "rohan.verma@example.com",
+          "extracted": "rohan.verma@example.com",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "Rohan Verma rohan.verma@example.com | +1-555-0141 | Austin,"
+        },
+        {
+          "sample_id": "syn_01_single_col_backend",
+          "field": "profile.phone",
+          "expected": "+1-555-0141",
+          "extracted": null,
+          "status": "incorrect",
+          "error_category": "missed_field",
+          "evidence": ""
+        },
+        {
+          "sample_id": "syn_01_single_col_backend",
+          "field": "education[0]",
+          "expected": "B.S. @ University of Texas at Austin",
+          "extracted": "B.S @ University of Texas",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "rage systems.  EDUCATION University of Texas at Austin B.S. in Comput"
+        },
+        {
+          "sample_id": "syn_01_single_col_backend",
+          "field": "experience[0]",
+          "expected": "Backend Engineer @ CloudScale Labs",
+          "extracted": "Backend Engineer @ CloudScale Labs",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "CloudScale Labs | Backend Engineer | Jul 2023 - Present\n• Designed REST API endpoints in FastAPI for customer billing without using Redis.\n•"
+        },
+        {
+          "sample_id": "syn_01_single_col_backend",
+          "field": "experience[1]",
+          "expected": "Software Engineering Intern @ Nimbus Systems",
+          "extracted": "Software Engineering Intern @ Nimbus Systems",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "Nimbus Systems | Software Engineering Intern | May 2022 - Aug 2022\n• Built automated deployment scripts in Python and wrote unit tests with "
+        },
+        {
+          "sample_id": "syn_01_single_col_backend",
+          "field": "projects[0]",
+          "expected": "LedgerFlow — Transaction Audit Engine",
+          "extracted": "LedgerFlow — Transaction Audit Engine",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "LedgerFlow · Transaction Audit Engine\n• Built event ingestion pipelines in Go and PostgreSQL."
+        },
+        {
+          "sample_id": "syn_01_single_col_backend",
+          "field": "skills.technical",
+          "expected": [
+            "API Development",
+            "Authentication",
+            "Docker",
+            "FastAPI",
+            "Git",
+            "Go",
+            "PostgreSQL",
+            "Pytest",
+            "Python",
+            "SQL",
+            "Unit Testing"
+          ],
+          "extracted": [
+            "API Development",
+            "Authentication",
+            "Docker",
+            "FastAPI",
+            "Git",
+            "Go",
+            "PostgreSQL",
+            "Pytest",
+            "Python",
+            "REST API",
+            "SQL",
+            "Unit Testing"
+          ],
+          "status": "incorrect",
+          "error_category": "skill_mismatch_or_unsupported",
+          "evidence": "missed=[], extra=['REST API'], unsupported=['REST API:ungrounded_or_unexpected_skill']"
+        },
+        {
+          "sample_id": "syn_01_single_col_backend",
+          "field": "evidence.projects[0].title",
+          "expected": "traceable + semantically supportive snippet",
+          "extracted": "<empty>",
+          "status": "incorrect",
+          "error_category": "evidence_empty_evidence_snippet",
+          "evidence": "traceable=False, semantic=False"
+        }
+      ],
+      "entity_metrics": {
+        "education": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 1,
+          "ext_count": 1
+        },
+        "experience": {
+          "tp": 2,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 2,
+          "ext_count": 2
+        },
+        "projects": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 1,
+          "ext_count": 1
+        }
+      },
+      "skill_metrics": {
+        "tp": 11,
+        "fp": 1,
+        "fn": 0,
+        "matched": [
+          "API Development",
+          "Authentication",
+          "Docker",
+          "FastAPI",
+          "Git",
+          "Go",
+          "PostgreSQL",
+          "Pytest",
+          "Python",
+          "SQL",
+          "Unit Testing"
+        ],
+        "false_positives": [
+          "REST API"
+        ],
+        "missed": [],
+        "non_technical_expected": 0,
+        "non_technical_matched_in_skills": []
+      },
+      "unsupported_skill_extraction": {
+        "unsupported_skills": [
+          {
+            "skill": "REST API",
+            "reason": "ungrounded_or_unexpected_skill",
+            "mention_text": ""
+          }
+        ],
+        "count": 1,
+        "extracted_count": 12,
+        "rate": 0.0833
+      },
+      "forbidden_skill_leakage": {
+        "leaked": [],
+        "leaked_count": 0,
+        "total_traps": 3,
+        "rate": 0.0
+      },
+      "evidence_grounding": {
+        "total_checks": 28,
+        "traceable_count": 27,
+        "semantic_support_count": 27,
+        "grounded_count": 27,
+        "traceability_accuracy": 0.9643,
+        "semantic_support_accuracy": 0.9643,
+        "grounding_accuracy": 0.9643,
+        "checks": [
+          {
+            "target": "profile.full_name",
+            "value": "Rohan Verma",
+            "snippet": "Rohan Verma rohan.verma@example.com",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.email",
+            "value": "rohan.verma@example.com",
+            "snippet": "Rohan Verma rohan.verma@example.com | +1-555-0141 | Austin,",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.location",
+            "value": "Austin, TX",
+            "snippet": "mple.com | +1-555-0141 | Austin, TX https://linkedin.com/in/",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.linkedin_url",
+            "value": "https://linkedin.com/in/rohan-verma-dev",
+            "snippet": "+1-555-0141 | Austin, TX https://linkedin.com/in/rohan-verma-dev | https://github.com/roh",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.github_url",
+            "value": "https://github.com/rohanvermadev",
+            "snippet": "com/in/rohan-verma-dev | https://github.com/rohanvermadev  SUMMARY Backend Enginee",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "education[0].institution",
+            "value": "University of Texas",
+            "snippet": "rage systems.  EDUCATION University of Texas at Austin B.S. in Comput",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].company",
+            "value": "CloudScale Labs",
+            "snippet": "tgreSQL, Git  EXPERIENCE CloudScale Labs | Backend Engineer | Jul",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].role",
+            "value": "Backend Engineer",
+            "snippet": "m/rohanvermadev  SUMMARY Backend Engineer focused on distributed A",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[1].company",
+            "value": "Nimbus Systems",
+            "snippet": "ncy gateway components.  Nimbus Systems | Software Engineering I",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[1].role",
+            "value": "Software Engineering Intern",
+            "snippet": "nents.  Nimbus Systems | Software Engineering Intern | May 2022 - Aug 2022 ·",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[0].title",
+            "value": "LedgerFlow — Transaction Audit Engine",
+            "snippet": "",
+            "traceable": false,
+            "semantically_supports": false,
+            "grounded": false,
+            "reason": "empty_evidence_snippet"
+          },
+          {
+            "target": "skills.Docker",
+            "value": "Docker",
+            "snippet": "Frameworks & Infrastructure: FastAPI, Docker, PostgreSQL, Git",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.FastAPI",
+            "value": "FastAPI",
+            "snippet": "Frameworks & Infrastructure: FastAPI, Docker, PostgreSQL, Git",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Git",
+            "value": "Git",
+            "snippet": "Frameworks & Infrastructure: FastAPI, Docker, PostgreSQL, Git",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Go",
+            "value": "Go",
+            "snippet": "Languages: Python, Go, SQL",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.PostgreSQL",
+            "value": "PostgreSQL",
+            "snippet": "Frameworks & Infrastructure: FastAPI, Docker, PostgreSQL, Git",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Python",
+            "value": "Python",
+            "snippet": "Languages: Python, Go, SQL",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.SQL",
+            "value": "SQL",
+            "snippet": "Languages: Python, Go, SQL",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[0].Go",
+            "value": "Go",
+            "snippet": "Built event ingestion pipelines in Go and PostgreSQL.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[0].PostgreSQL",
+            "value": "PostgreSQL",
+            "snippet": "Built event ingestion pipelines in Go and PostgreSQL.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].API Development",
+            "value": "API Development",
+            "snippet": "Designed REST API endpoints in FastAPI for customer billing without using Redis.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].Authentication",
+            "value": "Authentication",
+            "snippet": "Implemented user authentication and role-based access control backed by PostgreSQL.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].FastAPI",
+            "value": "FastAPI",
+            "snippet": "Designed REST API endpoints in FastAPI for customer billing without using Redis.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].PostgreSQL",
+            "value": "PostgreSQL",
+            "snippet": "Implemented user authentication and role-based access control backed by PostgreSQL.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].REST API",
+            "value": "REST API",
+            "snippet": "Designed REST API endpoints in FastAPI for customer billing without using Redis.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[1].Pytest",
+            "value": "Pytest",
+            "snippet": "Built automated deployment scripts in Python and wrote unit tests with pytest.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[1].Python",
+            "value": "Python",
+            "snippet": "Built automated deployment scripts in Python and wrote unit tests with pytest.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[1].Unit Testing",
+            "value": "Unit Testing",
+            "snippet": "Built automated deployment scripts in Python and wrote unit tests with pytest.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          }
+        ]
+      },
+      "missing_abstention": {
+        "correctly_abstained": 0,
+        "false_fabrications": []
+      }
+    },
+    {
+      "sample_id": "syn_02_two_column_ml",
+      "file_type": "pdf",
+      "layout_type": "two_column",
+      "is_synthetic": true,
+      "requires_ocr": false,
+      "tesseract_available": false,
+      "parse_outcome": "success",
+      "ocr_status": "not_required",
+      "error_message": null,
+      "latency_ms": 23.43,
+      "ai_telemetry": {
+        "ai_client_available": false,
+        "planned_repair_targets": 5,
+        "ai_invoked": false,
+        "ai_used": false,
+        "ai_repairs_accepted": 0,
+        "ai_repairs_rejected": 0,
+        "ai_error": null,
+        "ai_status": "ai_client_unavailable"
+      },
+      "field_comparisons": [
+        {
+          "sample_id": "syn_02_two_column_ml",
+          "field": "profile.full_name",
+          "expected": "Ananya Nair",
+          "extracted": null,
+          "status": "incorrect",
+          "error_category": "missed_field",
+          "evidence": ""
+        },
+        {
+          "sample_id": "syn_02_two_column_ml",
+          "field": "profile.email",
+          "expected": "ananya.nair@example.org",
+          "extracted": "ananya.nair@example.org",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "Nair | ML & NLP Engineer ananya.nair@example.org | +91 9000000021 EDUCATI"
+        },
+        {
+          "sample_id": "syn_02_two_column_ml",
+          "field": "profile.phone",
+          "expected": "+91 9000000021",
+          "extracted": "+91 9000000021",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "nanya.nair@example.org | +91 9000000021 EDUCATION IIT Madras M.T"
+        },
+        {
+          "sample_id": "syn_02_two_column_ml",
+          "field": "education[0]",
+          "expected": "M.Tech @ IIT Madras",
+          "extracted": "M.Tech @ IIT Madras",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "+91 9000000021 EDUCATION IIT Madras M.Tech in Data Science 2"
+        },
+        {
+          "sample_id": "syn_02_two_column_ml",
+          "field": "education[1]",
+          "expected": "B.Tech @ NIT Calicut",
+          "extracted": "B.Tech @ NIT Calicut",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "22 - 2024 | CGPA: 9.2/10 NIT Calicut B.Tech in Computer Scien"
+        },
+        {
+          "sample_id": "syn_02_two_column_ml",
+          "field": "experience[0]",
+          "expected": "ML Engineer @ VectorMind Research",
+          "extracted": "ML Engineer @ VectorMind Research",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "VectorMind Research | ML Engineer | Jul 2024 - Present\n• Trained document embedding pipelines in Python and PyTorch.\n• Deployed inference co"
+        },
+        {
+          "sample_id": "syn_02_two_column_ml",
+          "field": "projects[0]",
+          "expected": "DocSearch — Hybrid Retrieval Assistant",
+          "extracted": "DocSearch — Hybrid Retrieval Assistant",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "DocSearch · Hybrid Retrieval Assistant\n• Built vector and lexical search using ChromaDB and Python.\n• Evaluated retrieval ranking accuracy a"
+        },
+        {
+          "sample_id": "syn_02_two_column_ml",
+          "field": "projects[1]",
+          "expected": "VisionLane — Real-Time Road Segmentation",
+          "extracted": "VisionLane — Real-Time Road Segmentation",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "VisionLane · Real-Time Road Segmentation\n• Implemented frame processing with OpenCV and NumPy."
+        },
+        {
+          "sample_id": "syn_02_two_column_ml",
+          "field": "skills.technical",
+          "expected": [
+            "ChromaDB",
+            "Docker",
+            "Git",
+            "NumPy",
+            "OpenCV",
+            "Pandas",
+            "PyTorch",
+            "Python",
+            "SQL",
+            "Scikit-Learn"
+          ],
+          "extracted": [
+            "ChromaDB",
+            "Docker",
+            "Git",
+            "NumPy",
+            "OpenCV",
+            "Pandas",
+            "PyTorch",
+            "Python",
+            "SQL",
+            "Scikit-Learn"
+          ],
+          "status": "correct",
+          "error_category": null,
+          "evidence": "All 10 skills verified with grounded evidence."
+        },
+        {
+          "sample_id": "syn_02_two_column_ml",
+          "field": "evidence.profile.linkedin_url",
+          "expected": "traceable + semantically supportive snippet",
+          "extracted": "<empty>",
+          "status": "incorrect",
+          "error_category": "evidence_empty_evidence_snippet",
+          "evidence": "traceable=False, semantic=False"
+        },
+        {
+          "sample_id": "syn_02_two_column_ml",
+          "field": "evidence.profile.github_url",
+          "expected": "traceable + semantically supportive snippet",
+          "extracted": "<empty>",
+          "status": "incorrect",
+          "error_category": "evidence_empty_evidence_snippet",
+          "evidence": "traceable=False, semantic=False"
+        },
+        {
+          "sample_id": "syn_02_two_column_ml",
+          "field": "evidence.projects[0].title",
+          "expected": "traceable + semantically supportive snippet",
+          "extracted": "<empty>",
+          "status": "incorrect",
+          "error_category": "evidence_empty_evidence_snippet",
+          "evidence": "traceable=False, semantic=False"
+        },
+        {
+          "sample_id": "syn_02_two_column_ml",
+          "field": "evidence.projects[1].title",
+          "expected": "traceable + semantically supportive snippet",
+          "extracted": "<empty>",
+          "status": "incorrect",
+          "error_category": "evidence_empty_evidence_snippet",
+          "evidence": "traceable=False, semantic=False"
+        }
+      ],
+      "entity_metrics": {
+        "education": {
+          "tp": 2,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 2,
+          "ext_count": 2
+        },
+        "experience": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 1,
+          "ext_count": 1
+        },
+        "projects": {
+          "tp": 2,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 2,
+          "ext_count": 2
+        }
+      },
+      "skill_metrics": {
+        "tp": 10,
+        "fp": 0,
+        "fn": 0,
+        "matched": [
+          "ChromaDB",
+          "Docker",
+          "Git",
+          "NumPy",
+          "OpenCV",
+          "Pandas",
+          "PyTorch",
+          "Python",
+          "SQL",
+          "Scikit-Learn"
+        ],
+        "false_positives": [],
+        "missed": [],
+        "non_technical_expected": 0,
+        "non_technical_matched_in_skills": []
+      },
+      "unsupported_skill_extraction": {
+        "unsupported_skills": [],
+        "count": 0,
+        "extracted_count": 10,
+        "rate": 0.0
+      },
+      "forbidden_skill_leakage": {
+        "leaked": [],
+        "leaked_count": 0,
+        "total_traps": 2,
+        "rate": 0.0
+      },
+      "evidence_grounding": {
+        "total_checks": 28,
+        "traceable_count": 24,
+        "semantic_support_count": 24,
+        "grounded_count": 24,
+        "traceability_accuracy": 0.8571,
+        "semantic_support_accuracy": 0.8571,
+        "grounding_accuracy": 0.8571,
+        "checks": [
+          {
+            "target": "profile.email",
+            "value": "ananya.nair@example.org",
+            "snippet": "Nair | ML & NLP Engineer ananya.nair@example.org | +91 9000000021 EDUCATI",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.phone",
+            "value": "+91 9000000021",
+            "snippet": "nanya.nair@example.org | +91 9000000021 EDUCATION IIT Madras M.T",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.linkedin_url",
+            "value": "https://linkedin.com/in/ananya-nair-ml",
+            "snippet": "",
+            "traceable": false,
+            "semantically_supports": false,
+            "grounded": false,
+            "reason": "empty_evidence_snippet"
+          },
+          {
+            "target": "profile.github_url",
+            "value": "https://github.com/ananyanairml",
+            "snippet": "",
+            "traceable": false,
+            "semantically_supports": false,
+            "grounded": false,
+            "reason": "empty_evidence_snippet"
+          },
+          {
+            "target": "education[0].institution",
+            "value": "IIT Madras",
+            "snippet": "+91 9000000021 EDUCATION IIT Madras M.Tech in Data Science 2",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "education[1].institution",
+            "value": "NIT Calicut",
+            "snippet": "22 - 2024 | CGPA: 9.2/10 NIT Calicut B.Tech in Computer Scien",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].company",
+            "value": "VectorMind Research",
+            "snippet": "/ananyanairml EXPERIENCE VectorMind Research | ML Engineer | Jul 2024",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].role",
+            "value": "ML Engineer",
+            "snippet": "CE VectorMind Research | ML Engineer | Jul 2024 - Present · T",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[0].title",
+            "value": "DocSearch — Hybrid Retrieval Assistant",
+            "snippet": "",
+            "traceable": false,
+            "semantically_supports": false,
+            "grounded": false,
+            "reason": "empty_evidence_snippet"
+          },
+          {
+            "target": "projects[1].title",
+            "value": "VisionLane — Real-Time Road Segmentation",
+            "snippet": "",
+            "traceable": false,
+            "semantically_supports": false,
+            "grounded": false,
+            "reason": "empty_evidence_snippet"
+          },
+          {
+            "target": "skills.ChromaDB",
+            "value": "ChromaDB",
+            "snippet": "Docker, Git, ChromaDB",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Docker",
+            "value": "Docker",
+            "snippet": "Docker, Git, ChromaDB",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Git",
+            "value": "Git",
+            "snippet": "Docker, Git, ChromaDB",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.NumPy",
+            "value": "NumPy",
+            "snippet": "Pandas, NumPy, SQL, OpenCV",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.OpenCV",
+            "value": "OpenCV",
+            "snippet": "Pandas, NumPy, SQL, OpenCV",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Pandas",
+            "value": "Pandas",
+            "snippet": "Pandas, NumPy, SQL, OpenCV",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.PyTorch",
+            "value": "PyTorch",
+            "snippet": "Python, PyTorch, Scikit-Learn",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Python",
+            "value": "Python",
+            "snippet": "Python, PyTorch, Scikit-Learn",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.SQL",
+            "value": "SQL",
+            "snippet": "Pandas, NumPy, SQL, OpenCV",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Scikit-Learn",
+            "value": "Scikit-Learn",
+            "snippet": "Python, PyTorch, Scikit-Learn",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[0].ChromaDB",
+            "value": "ChromaDB",
+            "snippet": "Built vector and lexical search using ChromaDB and Python.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[0].Python",
+            "value": "Python",
+            "snippet": "Built vector and lexical search using ChromaDB and Python.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[1].NumPy",
+            "value": "NumPy",
+            "snippet": "Implemented frame processing with OpenCV and NumPy.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[1].OpenCV",
+            "value": "OpenCV",
+            "snippet": "Implemented frame processing with OpenCV and NumPy.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].Docker",
+            "value": "Docker",
+            "snippet": "Deployed inference containers with Docker and SQL telemetry.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].PyTorch",
+            "value": "PyTorch",
+            "snippet": "Trained document embedding pipelines in Python and PyTorch.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].Python",
+            "value": "Python",
+            "snippet": "Trained document embedding pipelines in Python and PyTorch.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].SQL",
+            "value": "SQL",
+            "snippet": "Deployed inference containers with Docker and SQL telemetry.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          }
+        ]
+      },
+      "missing_abstention": {
+        "correctly_abstained": 0,
+        "false_fabrications": []
+      }
+    },
+    {
+      "sample_id": "syn_03_docx_tables_fullstack",
+      "file_type": "docx",
+      "layout_type": "table_heavy",
+      "is_synthetic": true,
+      "requires_ocr": false,
+      "tesseract_available": false,
+      "parse_outcome": "success",
+      "ocr_status": "not_required",
+      "error_message": null,
+      "latency_ms": 50.73,
+      "ai_telemetry": {
+        "ai_client_available": false,
+        "planned_repair_targets": 2,
+        "ai_invoked": false,
+        "ai_used": false,
+        "ai_repairs_accepted": 0,
+        "ai_repairs_rejected": 0,
+        "ai_error": null,
+        "ai_status": "ai_client_unavailable"
+      },
+      "field_comparisons": [
+        {
+          "sample_id": "syn_03_docx_tables_fullstack",
+          "field": "profile.full_name",
+          "expected": "Kiran Kulkarni",
+          "extracted": "Kiran Kulkarni",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "Kiran Kulkarni kiran.kulkarni@example.e"
+        },
+        {
+          "sample_id": "syn_03_docx_tables_fullstack",
+          "field": "profile.email",
+          "expected": "kiran.kulkarni@example.edu",
+          "extracted": "kiran.kulkarni@example.edu",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "Kiran Kulkarni kiran.kulkarni@example.edu • (555) 018-2233 • Seatt"
+        },
+        {
+          "sample_id": "syn_03_docx_tables_fullstack",
+          "field": "profile.phone",
+          "expected": "(555) 018-2233",
+          "extracted": "(555) 018-2233",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "n.kulkarni@example.edu • (555) 018-2233 • Seattle, WA linkedin.c"
+        },
+        {
+          "sample_id": "syn_03_docx_tables_fullstack",
+          "field": "education[0]",
+          "expected": "B.S. @ University of Washington",
+          "extracted": "B.S @ University of Washington",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "egree | Duration | Score University of Washington | B.S. in Informatics |"
+        },
+        {
+          "sample_id": "syn_03_docx_tables_fullstack",
+          "field": "education[1]",
+          "expected": "High School Diploma @ Lincoln High School",
+          "extracted": "Diploma @ Lincoln High School",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "| 2019 - 2023 | 3.9/4.0 Lincoln High School | High School Diploma |"
+        },
+        {
+          "sample_id": "syn_03_docx_tables_fullstack",
+          "field": "experience[0]",
+          "expected": "Full-Stack Developer @ BrightCart Commerce",
+          "extracted": "Full-Stack Developer @ BrightCart Commerce",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "BrightCart Commerce | Full-Stack Developer | Jan 2023 - Aug 2025\n• Developed checkout workflows in React, TypeScript, and Node.js.\n• Added d"
+        },
+        {
+          "sample_id": "syn_03_docx_tables_fullstack",
+          "field": "projects[0]",
+          "expected": "PulseBoard — Incident Status Dashboard",
+          "extracted": "PulseBoard — Incident Status Dashboard",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "PulseBoard — Incident Status Dashboard\n• Built live alerting views in Next.js backed by Express.js APIs."
+        },
+        {
+          "sample_id": "syn_03_docx_tables_fullstack",
+          "field": "skills.technical",
+          "expected": [
+            "API Development",
+            "Docker",
+            "Express.js",
+            "Jest",
+            "Next.js",
+            "Node.js",
+            "PostgreSQL",
+            "React",
+            "Tailwind CSS",
+            "TypeScript",
+            "Unit Testing"
+          ],
+          "extracted": [
+            "Docker",
+            "Express.js",
+            "Jest",
+            "Next.js",
+            "Node.js",
+            "PostgreSQL",
+            "React",
+            "Tailwind CSS",
+            "TypeScript"
+          ],
+          "status": "incorrect",
+          "error_category": "skill_mismatch_or_unsupported",
+          "evidence": "missed=['API Development', 'Unit Testing'], extra=[], unsupported=[]"
+        },
+        {
+          "sample_id": "syn_03_docx_tables_fullstack",
+          "field": "evidence.profile.linkedin_url",
+          "expected": "traceable + semantically supportive snippet",
+          "extracted": "<empty>",
+          "status": "incorrect",
+          "error_category": "evidence_empty_evidence_snippet",
+          "evidence": "traceable=False, semantic=False"
+        },
+        {
+          "sample_id": "syn_03_docx_tables_fullstack",
+          "field": "evidence.profile.github_url",
+          "expected": "traceable + semantically supportive snippet",
+          "extracted": "<empty>",
+          "status": "incorrect",
+          "error_category": "evidence_empty_evidence_snippet",
+          "evidence": "traceable=False, semantic=False"
+        }
+      ],
+      "entity_metrics": {
+        "education": {
+          "tp": 2,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 2,
+          "ext_count": 2
+        },
+        "experience": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 1,
+          "ext_count": 1
+        },
+        "projects": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 1,
+          "ext_count": 1
+        }
+      },
+      "skill_metrics": {
+        "tp": 9,
+        "fp": 0,
+        "fn": 2,
+        "matched": [
+          "Docker",
+          "Express.js",
+          "Jest",
+          "Next.js",
+          "Node.js",
+          "PostgreSQL",
+          "React",
+          "Tailwind CSS",
+          "TypeScript"
+        ],
+        "false_positives": [],
+        "missed": [
+          "API Development",
+          "Unit Testing"
+        ],
+        "non_technical_expected": 0,
+        "non_technical_matched_in_skills": []
+      },
+      "unsupported_skill_extraction": {
+        "unsupported_skills": [],
+        "count": 0,
+        "extracted_count": 9,
+        "rate": 0.0
+      },
+      "forbidden_skill_leakage": {
+        "leaked": [],
+        "leaked_count": 0,
+        "total_traps": 2,
+        "rate": 0.0
+      },
+      "evidence_grounding": {
+        "total_checks": 26,
+        "traceable_count": 24,
+        "semantic_support_count": 24,
+        "grounded_count": 24,
+        "traceability_accuracy": 0.9231,
+        "semantic_support_accuracy": 0.9231,
+        "grounding_accuracy": 0.9231,
+        "checks": [
+          {
+            "target": "profile.full_name",
+            "value": "Kiran Kulkarni",
+            "snippet": "Kiran Kulkarni kiran.kulkarni@example.e",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.email",
+            "value": "kiran.kulkarni@example.edu",
+            "snippet": "Kiran Kulkarni kiran.kulkarni@example.edu • (555) 018-2233 • Seatt",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.phone",
+            "value": "(555) 018-2233",
+            "snippet": "n.kulkarni@example.edu • (555) 018-2233 • Seattle, WA linkedin.c",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.location",
+            "value": "Seattle, WA",
+            "snippet": "e.edu • (555) 018-2233 • Seattle, WA linkedin.com/in/kirankul",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.linkedin_url",
+            "value": "https://linkedin.com/in/kirankulkarni",
+            "snippet": "",
+            "traceable": false,
+            "semantically_supports": false,
+            "grounded": false,
+            "reason": "empty_evidence_snippet"
+          },
+          {
+            "target": "profile.github_url",
+            "value": "https://github.com/kirankulkarni",
+            "snippet": "",
+            "traceable": false,
+            "semantically_supports": false,
+            "grounded": false,
+            "reason": "empty_evidence_snippet"
+          },
+          {
+            "target": "education[0].institution",
+            "value": "University of Washington",
+            "snippet": "egree | Duration | Score University of Washington | B.S. in Informatics |",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "education[1].institution",
+            "value": "Lincoln High School",
+            "snippet": "| 2019 - 2023 | 3.9/4.0 Lincoln High School | High School Diploma |",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].company",
+            "value": "BrightCart Commerce",
+            "snippet": "reSQL, Docker EXPERIENCE BrightCart Commerce | Full-Stack Developer |",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].role",
+            "value": "Full-Stack Developer",
+            "snippet": "CE BrightCart Commerce | Full-Stack Developer | Jan 2023 - Aug 2025 •",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[0].title",
+            "value": "PulseBoard — Incident Status Dashboard",
+            "snippet": "vice rewriting. PROJECTS PulseBoard — Incident Status Dashboard • Built live alerting vi",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Docker",
+            "value": "Docker",
+            "snippet": "Backend & Data: Node.js, Express.js, PostgreSQL, Docker",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Express.js",
+            "value": "Express.js",
+            "snippet": "Backend & Data: Node.js, Express.js, PostgreSQL, Docker",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Next.js",
+            "value": "Next.js",
+            "snippet": "Frontend: React, TypeScript, Next.js, Tailwind CSS",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Node.js",
+            "value": "Node.js",
+            "snippet": "Backend & Data: Node.js, Express.js, PostgreSQL, Docker",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.PostgreSQL",
+            "value": "PostgreSQL",
+            "snippet": "Backend & Data: Node.js, Express.js, PostgreSQL, Docker",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.React",
+            "value": "React",
+            "snippet": "Frontend: React, TypeScript, Next.js, Tailwind CSS",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Tailwind CSS",
+            "value": "Tailwind CSS",
+            "snippet": "Frontend: React, TypeScript, Next.js, Tailwind CSS",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.TypeScript",
+            "value": "TypeScript",
+            "snippet": "Frontend: React, TypeScript, Next.js, Tailwind CSS",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[0].Express.js",
+            "value": "Express.js",
+            "snippet": "Built live alerting views in Next.js backed by Express.js APIs.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[0].Next.js",
+            "value": "Next.js",
+            "snippet": "Built live alerting views in Next.js backed by Express.js APIs.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].Jest",
+            "value": "Jest",
+            "snippet": "Added database migrations in PostgreSQL and unit tests with Jest.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].Node.js",
+            "value": "Node.js",
+            "snippet": "Developed checkout workflows in React, TypeScript, and Node.js.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].PostgreSQL",
+            "value": "PostgreSQL",
+            "snippet": "Added database migrations in PostgreSQL and unit tests with Jest.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].React",
+            "value": "React",
+            "snippet": "Developed checkout workflows in React, TypeScript, and Node.js.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].TypeScript",
+            "value": "TypeScript",
+            "snippet": "Developed checkout workflows in React, TypeScript, and Node.js.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          }
+        ]
+      },
+      "missing_abstention": {
+        "correctly_abstained": 0,
+        "false_fabrications": []
+      }
+    },
+    {
+      "sample_id": "syn_04_glued_header_unicode",
+      "file_type": "pdf",
+      "layout_type": "glued_header",
+      "is_synthetic": true,
+      "requires_ocr": false,
+      "tesseract_available": false,
+      "parse_outcome": "success",
+      "ocr_status": "not_required",
+      "error_message": null,
+      "latency_ms": 46.3,
+      "ai_telemetry": {
+        "ai_client_available": false,
+        "planned_repair_targets": 5,
+        "ai_invoked": false,
+        "ai_used": false,
+        "ai_repairs_accepted": 0,
+        "ai_repairs_rejected": 0,
+        "ai_error": null,
+        "ai_status": "ai_client_unavailable"
+      },
+      "field_comparisons": [
+        {
+          "sample_id": "syn_04_glued_header_unicode",
+          "field": "profile.full_name",
+          "expected": "José García",
+          "extracted": "José García",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "+91 9000000041JOSÉ GARCÍA # jose.garcia@example.or"
+        },
+        {
+          "sample_id": "syn_04_glued_header_unicode",
+          "field": "profile.email",
+          "expected": "jose.garcia@example.org",
+          "extracted": "jose.garcia@example.org",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "9000000041JOSÉ GARCÍA # jose.garcia@example.org  EDUCATION 2027   B.Tech"
+        },
+        {
+          "sample_id": "syn_04_glued_header_unicode",
+          "field": "profile.phone",
+          "expected": "+91 9000000041",
+          "extracted": "+91 9000000041",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "+91 9000000041JOSÉ GARCÍA # jose.garcia"
+        },
+        {
+          "sample_id": "syn_04_glued_header_unicode",
+          "field": "education[0]",
+          "expected": "B.Tech @ National Institute of Technology",
+          "extracted": "B.Tech @ National Institute of Technology",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "7   B.Tech CSE           National Institute of Technology  8.64/10 2023   Class XI"
+        },
+        {
+          "sample_id": "syn_04_glued_header_unicode",
+          "field": "education[1]",
+          "expected": "Class XII @ Central Academy",
+          "extracted": "Class XII @ Central Academy",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "23   Class XII           Central Academy          93.8% 2021   Cl"
+        },
+        {
+          "sample_id": "syn_04_glued_header_unicode",
+          "field": "education[2]",
+          "expected": "Class X @ Central Academy",
+          "extracted": "Class X @ Central Academy",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "23   Class XII           Central Academy          93.8% 2021   Cl"
+        },
+        {
+          "sample_id": "syn_04_glued_header_unicode",
+          "field": "experience[0]",
+          "expected": "Backend Intern @ FinBridge Labs",
+          "extracted": "Backend Intern @ FinBridge Labs",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "FinBridge Labs | Backend Intern | Feb 2025 - Apr 2025\n• Implemented transaction webhooks in FastAPI and Python."
+        },
+        {
+          "sample_id": "syn_04_glued_header_unicode",
+          "field": "experience[1]",
+          "expected": "CloudOps Virtual Intern @ N/A",
+          "extracted": "CloudOps Virtual Intern @ N/A",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "CloudOps Virtual Intern\nJan 2026\n• Completed hands-on workflow automation labs using Docker."
+        },
+        {
+          "sample_id": "syn_04_glued_header_unicode",
+          "field": "projects[0]",
+          "expected": "Python Utility — Log Rotation Runner",
+          "extracted": "Python Utility — Log Rotation Runner",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "Python Utility · Log Rotation Runner\n• Automated daily server log compression and cleanup via Bash and cron."
+        },
+        {
+          "sample_id": "syn_04_glued_header_unicode",
+          "field": "projects[1]",
+          "expected": "FleetView",
+          "extracted": "FleetView",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "FleetView\n• Built a React dashboard showing container health metrics."
+        },
+        {
+          "sample_id": "syn_04_glued_header_unicode",
+          "field": "skills.technical",
+          "expected": [
+            "Bash/Shell",
+            "Docker",
+            "FastAPI",
+            "Git",
+            "Java",
+            "Python",
+            "React"
+          ],
+          "extracted": [
+            "Bash/Shell",
+            "Docker",
+            "FastAPI",
+            "Git",
+            "Java",
+            "Python",
+            "React"
+          ],
+          "status": "correct",
+          "error_category": null,
+          "evidence": "All 7 skills verified with grounded evidence."
+        },
+        {
+          "sample_id": "syn_04_glued_header_unicode",
+          "field": "evidence.projects[0].title",
+          "expected": "traceable + semantically supportive snippet",
+          "extracted": "<empty>",
+          "status": "incorrect",
+          "error_category": "evidence_empty_evidence_snippet",
+          "evidence": "traceable=False, semantic=False"
+        }
+      ],
+      "entity_metrics": {
+        "education": {
+          "tp": 3,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 3,
+          "ext_count": 3
+        },
+        "experience": {
+          "tp": 2,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 2,
+          "ext_count": 2
+        },
+        "projects": {
+          "tp": 2,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 2,
+          "ext_count": 2
+        }
+      },
+      "skill_metrics": {
+        "tp": 7,
+        "fp": 0,
+        "fn": 0,
+        "matched": [
+          "Bash/Shell",
+          "Docker",
+          "FastAPI",
+          "Git",
+          "Java",
+          "Python",
+          "React"
+        ],
+        "false_positives": [],
+        "missed": [],
+        "non_technical_expected": 0,
+        "non_technical_matched_in_skills": []
+      },
+      "unsupported_skill_extraction": {
+        "unsupported_skills": [],
+        "count": 0,
+        "extracted_count": 7,
+        "rate": 0.0
+      },
+      "forbidden_skill_leakage": {
+        "leaked": [],
+        "leaked_count": 0,
+        "total_traps": 1,
+        "rate": 0.0
+      },
+      "evidence_grounding": {
+        "total_checks": 25,
+        "traceable_count": 24,
+        "semantic_support_count": 24,
+        "grounded_count": 24,
+        "traceability_accuracy": 0.96,
+        "semantic_support_accuracy": 0.96,
+        "grounding_accuracy": 0.96,
+        "checks": [
+          {
+            "target": "profile.full_name",
+            "value": "José García",
+            "snippet": "+91 9000000041JOSÉ GARCÍA # jose.garcia@example.or",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.email",
+            "value": "jose.garcia@example.org",
+            "snippet": "9000000041JOSÉ GARCÍA # jose.garcia@example.org  EDUCATION 2027   B.Tech",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.phone",
+            "value": "+91 9000000041",
+            "snippet": "+91 9000000041JOSÉ GARCÍA # jose.garcia",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.linkedin_url",
+            "value": "https://www.linkedin.com/in/jose-garcia-dev",
+            "snippet": "github.com/josegarciadev https://www.linkedin.com/in/jose-garcia-dev",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.github_url",
+            "value": "https://github.com/josegarciadev",
+            "snippet": "etrics.  Embedded Links: https://github.com/josegarciadev https://www.linkedin.com",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "education[0].institution",
+            "value": "National Institute of Technology",
+            "snippet": "7   B.Tech CSE           National Institute of Technology  8.64/10 2023   Class XI",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "education[1].institution",
+            "value": "Central Academy",
+            "snippet": "23   Class XII           Central Academy          93.8% 2021   Cl",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "education[2].institution",
+            "value": "Central Academy",
+            "snippet": "23   Class XII           Central Academy          93.8% 2021   Cl",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].company",
+            "value": "FinBridge Labs",
+            "snippet": "r, Git, Bash  EXPERIENCE FinBridge Labs | Backend Intern | Feb 2",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].role",
+            "value": "Backend Intern",
+            "snippet": "ERIENCE FinBridge Labs | Backend Intern | Feb 2025 - Apr 2025 ·",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[1].role",
+            "value": "CloudOps Virtual Intern",
+            "snippet": "s in FastAPI and Python. CloudOps Virtual Intern Jan 2026 · Completed han",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[0].title",
+            "value": "Python Utility — Log Rotation Runner",
+            "snippet": "",
+            "traceable": false,
+            "semantically_supports": false,
+            "grounded": false,
+            "reason": "empty_evidence_snippet"
+          },
+          {
+            "target": "projects[1].title",
+            "value": "FleetView",
+            "snippet": "eanup via Bash and cron. FleetView · Built a React dashboar",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Bash/Shell",
+            "value": "Bash/Shell",
+            "snippet": "Python, Java, FastAPI, React, Docker, Git, Bash",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Docker",
+            "value": "Docker",
+            "snippet": "Python, Java, FastAPI, React, Docker, Git, Bash",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.FastAPI",
+            "value": "FastAPI",
+            "snippet": "Python, Java, FastAPI, React, Docker, Git, Bash",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Git",
+            "value": "Git",
+            "snippet": "Python, Java, FastAPI, React, Docker, Git, Bash",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Java",
+            "value": "Java",
+            "snippet": "Python, Java, FastAPI, React, Docker, Git, Bash",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Python",
+            "value": "Python",
+            "snippet": "Python, Java, FastAPI, React, Docker, Git, Bash",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.React",
+            "value": "React",
+            "snippet": "Python, Java, FastAPI, React, Docker, Git, Bash",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[0].Bash/Shell",
+            "value": "Bash/Shell",
+            "snippet": "Automated daily server log compression and cleanup via Bash and cron.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[1].React",
+            "value": "React",
+            "snippet": "Built a React dashboard showing container health metrics.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].FastAPI",
+            "value": "FastAPI",
+            "snippet": "Implemented transaction webhooks in FastAPI and Python.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].Python",
+            "value": "Python",
+            "snippet": "Implemented transaction webhooks in FastAPI and Python.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[1].Docker",
+            "value": "Docker",
+            "snippet": "Completed hands-on workflow automation labs using Docker.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          }
+        ]
+      },
+      "missing_abstention": {
+        "correctly_abstained": 0,
+        "false_fabrications": []
+      }
+    },
+    {
+      "sample_id": "syn_05_minimal_missing_fields",
+      "file_type": "pdf",
+      "layout_type": "minimal_sparse",
+      "is_synthetic": true,
+      "requires_ocr": false,
+      "tesseract_available": false,
+      "parse_outcome": "success",
+      "ocr_status": "not_required",
+      "error_message": null,
+      "latency_ms": 12.3,
+      "ai_telemetry": {
+        "ai_client_available": false,
+        "planned_repair_targets": 1,
+        "ai_invoked": false,
+        "ai_used": false,
+        "ai_repairs_accepted": 0,
+        "ai_repairs_rejected": 0,
+        "ai_error": null,
+        "ai_status": "ai_client_unavailable"
+      },
+      "field_comparisons": [
+        {
+          "sample_id": "syn_05_minimal_missing_fields",
+          "field": "profile.full_name",
+          "expected": "Deepak Joshi",
+          "extracted": "Deepak Joshi",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "Deepak Joshi deepak.joshi@example.com"
+        },
+        {
+          "sample_id": "syn_05_minimal_missing_fields",
+          "field": "profile.email",
+          "expected": "deepak.joshi@example.com",
+          "extracted": "deepak.joshi@example.com",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "Deepak Joshi deepak.joshi@example.com Bengaluru, India  EDUCAT"
+        },
+        {
+          "sample_id": "syn_05_minimal_missing_fields",
+          "field": "profile.phone",
+          "expected": null,
+          "extracted": null,
+          "status": "absent_correctly_abstained",
+          "error_category": null,
+          "evidence": "(not counted as extraction success)"
+        },
+        {
+          "sample_id": "syn_05_minimal_missing_fields",
+          "field": "education[0]",
+          "expected": "B.E. @ Visvesvaraya Technological University",
+          "extracted": "B.E @ Visvesvaraya Technological University",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "Science | 2021 - 2025 | Visvesvaraya Technological University | CGPA: 8.1/10  SKILLS J"
+        },
+        {
+          "sample_id": "syn_05_minimal_missing_fields",
+          "field": "skills.technical",
+          "expected": [
+            "Git",
+            "Java",
+            "SQL"
+          ],
+          "extracted": [
+            "Git",
+            "Java",
+            "SQL"
+          ],
+          "status": "correct",
+          "error_category": null,
+          "evidence": "All 3 skills verified with grounded evidence."
+        }
+      ],
+      "entity_metrics": {
+        "education": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 1,
+          "ext_count": 1
+        },
+        "experience": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 0,
+          "ext_count": 0
+        },
+        "projects": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 0,
+          "ext_count": 0
+        }
+      },
+      "skill_metrics": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "matched": [
+          "Git",
+          "Java",
+          "SQL"
+        ],
+        "false_positives": [],
+        "missed": [],
+        "non_technical_expected": 0,
+        "non_technical_matched_in_skills": []
+      },
+      "unsupported_skill_extraction": {
+        "unsupported_skills": [],
+        "count": 0,
+        "extracted_count": 3,
+        "rate": 0.0
+      },
+      "forbidden_skill_leakage": {
+        "leaked": [],
+        "leaked_count": 0,
+        "total_traps": 2,
+        "rate": 0.0
+      },
+      "evidence_grounding": {
+        "total_checks": 7,
+        "traceable_count": 7,
+        "semantic_support_count": 7,
+        "grounded_count": 7,
+        "traceability_accuracy": 1.0,
+        "semantic_support_accuracy": 1.0,
+        "grounding_accuracy": 1.0,
+        "checks": [
+          {
+            "target": "profile.full_name",
+            "value": "Deepak Joshi",
+            "snippet": "Deepak Joshi deepak.joshi@example.com",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.email",
+            "value": "deepak.joshi@example.com",
+            "snippet": "Deepak Joshi deepak.joshi@example.com Bengaluru, India  EDUCAT",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.location",
+            "value": "Bengaluru, India",
+            "snippet": "deepak.joshi@example.com Bengaluru, India  EDUCATION B.E. in Infor",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "education[0].institution",
+            "value": "Visvesvaraya Technological University",
+            "snippet": "Science | 2021 - 2025 | Visvesvaraya Technological University | CGPA: 8.1/10  SKILLS J",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Git",
+            "value": "Git",
+            "snippet": "Java, SQL, Git",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Java",
+            "value": "Java",
+            "snippet": "Java, SQL, Git",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.SQL",
+            "value": "SQL",
+            "snippet": "Java, SQL, Git",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          }
+        ]
+      },
+      "missing_abstention": {
+        "correctly_abstained": 3,
+        "false_fabrications": []
+      }
+    },
+    {
+      "sample_id": "syn_06_docx_semantic_multi_project",
+      "file_type": "docx",
+      "layout_type": "single_column",
+      "is_synthetic": true,
+      "requires_ocr": false,
+      "tesseract_available": false,
+      "parse_outcome": "success",
+      "ocr_status": "not_required",
+      "error_message": null,
+      "latency_ms": 46.75,
+      "ai_telemetry": {
+        "ai_client_available": false,
+        "planned_repair_targets": 4,
+        "ai_invoked": false,
+        "ai_used": false,
+        "ai_repairs_accepted": 0,
+        "ai_repairs_rejected": 0,
+        "ai_error": null,
+        "ai_status": "ai_client_unavailable"
+      },
+      "field_comparisons": [
+        {
+          "sample_id": "syn_06_docx_semantic_multi_project",
+          "field": "profile.full_name",
+          "expected": "Neha Sharma",
+          "extracted": "Neha Sharma",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "Neha Sharma neha.sharma@example.com"
+        },
+        {
+          "sample_id": "syn_06_docx_semantic_multi_project",
+          "field": "profile.email",
+          "expected": "neha.sharma@example.com",
+          "extracted": "neha.sharma@example.com",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "Neha Sharma neha.sharma@example.com | +91 9000000061 SKILLS"
+        },
+        {
+          "sample_id": "syn_06_docx_semantic_multi_project",
+          "field": "profile.phone",
+          "expected": "+91 9000000061",
+          "extracted": "+91 9000000061",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "eha.sharma@example.com | +91 9000000061 SKILLS Python, Django, P"
+        },
+        {
+          "sample_id": "syn_06_docx_semantic_multi_project",
+          "field": "projects[0]",
+          "expected": "OrderHub — Order Management Service",
+          "extracted": "OrderHub — Order Management Service",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "OrderHub — Order Management Service\n• Created REST API endpoints in Django and integrated PostgreSQL for persistence.\n• Never used Kubernete"
+        },
+        {
+          "sample_id": "syn_06_docx_semantic_multi_project",
+          "field": "projects[1]",
+          "expected": "AccessGate",
+          "extracted": "AccessGate",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "AccessGate\n• Implemented user authentication with login, signup, and role-based access control.\n• Project C benchmark note: achieved Grade C"
+        },
+        {
+          "sample_id": "syn_06_docx_semantic_multi_project",
+          "field": "skills.technical",
+          "expected": [
+            "API Development",
+            "Authentication",
+            "Django",
+            "PostgreSQL",
+            "Python"
+          ],
+          "extracted": [
+            "API Development",
+            "Authentication",
+            "Django",
+            "PostgreSQL",
+            "Python",
+            "REST API"
+          ],
+          "status": "incorrect",
+          "error_category": "skill_mismatch_or_unsupported",
+          "evidence": "missed=[], extra=['REST API'], unsupported=['REST API:ungrounded_or_unexpected_skill']"
+        }
+      ],
+      "entity_metrics": {
+        "education": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 0,
+          "ext_count": 0
+        },
+        "experience": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 0,
+          "ext_count": 0
+        },
+        "projects": {
+          "tp": 2,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 2,
+          "ext_count": 2
+        }
+      },
+      "skill_metrics": {
+        "tp": 5,
+        "fp": 1,
+        "fn": 0,
+        "matched": [
+          "API Development",
+          "Authentication",
+          "Django",
+          "PostgreSQL",
+          "Python"
+        ],
+        "false_positives": [
+          "REST API"
+        ],
+        "missed": [],
+        "non_technical_expected": 0,
+        "non_technical_matched_in_skills": []
+      },
+      "unsupported_skill_extraction": {
+        "unsupported_skills": [
+          {
+            "skill": "REST API",
+            "reason": "ungrounded_or_unexpected_skill",
+            "mention_text": ""
+          }
+        ],
+        "count": 1,
+        "extracted_count": 6,
+        "rate": 0.1667
+      },
+      "forbidden_skill_leakage": {
+        "leaked": [],
+        "leaked_count": 0,
+        "total_traps": 3,
+        "rate": 0.0
+      },
+      "evidence_grounding": {
+        "total_checks": 13,
+        "traceable_count": 13,
+        "semantic_support_count": 13,
+        "grounded_count": 13,
+        "traceability_accuracy": 1.0,
+        "semantic_support_accuracy": 1.0,
+        "grounding_accuracy": 1.0,
+        "checks": [
+          {
+            "target": "profile.full_name",
+            "value": "Neha Sharma",
+            "snippet": "Neha Sharma neha.sharma@example.com",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.email",
+            "value": "neha.sharma@example.com",
+            "snippet": "Neha Sharma neha.sharma@example.com | +91 9000000061 SKILLS",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.phone",
+            "value": "+91 9000000061",
+            "snippet": "eha.sharma@example.com | +91 9000000061 SKILLS Python, Django, P",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[0].title",
+            "value": "OrderHub — Order Management Service",
+            "snippet": "ngo, PostgreSQL PROJECTS OrderHub — Order Management Service • Created REST API endpo",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[1].title",
+            "value": "AccessGate",
+            "snippet": "ubernetes in production. AccessGate • Implemented user authe",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Django",
+            "value": "Django",
+            "snippet": "Python, Django, PostgreSQL",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.PostgreSQL",
+            "value": "PostgreSQL",
+            "snippet": "Python, Django, PostgreSQL",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Python",
+            "value": "Python",
+            "snippet": "Python, Django, PostgreSQL",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[0].API Development",
+            "value": "API Development",
+            "snippet": "Created REST API endpoints in Django and integrated PostgreSQL for persistence.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[0].Django",
+            "value": "Django",
+            "snippet": "Created REST API endpoints in Django and integrated PostgreSQL for persistence.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[0].PostgreSQL",
+            "value": "PostgreSQL",
+            "snippet": "Created REST API endpoints in Django and integrated PostgreSQL for persistence.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[0].REST API",
+            "value": "REST API",
+            "snippet": "Created REST API endpoints in Django and integrated PostgreSQL for persistence.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[1].Authentication",
+            "value": "Authentication",
+            "snippet": "Implemented user authentication with login, signup, and role-based access control.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          }
+        ]
+      },
+      "missing_abstention": {
+        "correctly_abstained": 2,
+        "false_fabrications": []
+      }
+    },
+    {
+      "sample_id": "syn_07_non_technical_leadership",
+      "file_type": "pdf",
+      "layout_type": "single_column",
+      "is_synthetic": true,
+      "requires_ocr": false,
+      "tesseract_available": false,
+      "parse_outcome": "success",
+      "ocr_status": "not_required",
+      "error_message": null,
+      "latency_ms": 40.42,
+      "ai_telemetry": {
+        "ai_client_available": false,
+        "planned_repair_targets": 2,
+        "ai_invoked": false,
+        "ai_used": false,
+        "ai_repairs_accepted": 0,
+        "ai_repairs_rejected": 0,
+        "ai_error": null,
+        "ai_status": "ai_client_unavailable"
+      },
+      "field_comparisons": [
+        {
+          "sample_id": "syn_07_non_technical_leadership",
+          "field": "profile.full_name",
+          "expected": "Siddharth Menon",
+          "extracted": "Siddharth Menon",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "Siddharth Menon siddharth.menon@example."
+        },
+        {
+          "sample_id": "syn_07_non_technical_leadership",
+          "field": "profile.email",
+          "expected": "siddharth.menon@example.org",
+          "extracted": "siddharth.menon@example.org",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "Siddharth Menon siddharth.menon@example.org | +91 9000000071 | Pune,"
+        },
+        {
+          "sample_id": "syn_07_non_technical_leadership",
+          "field": "profile.phone",
+          "expected": "+91 9000000071",
+          "extracted": "+91 9000000071",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "arth.menon@example.org | +91 9000000071 | Pune, India  EDUCATION"
+        },
+        {
+          "sample_id": "syn_07_non_technical_leadership",
+          "field": "education[0]",
+          "expected": "B.Tech @ Symbiosis Institute of Technology",
+          "extracted": "B.Tech @ Symbiosis Institute of Technology",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "| Pune, India  EDUCATION Symbiosis Institute of Technology | B.Tech in Computer Sci"
+        },
+        {
+          "sample_id": "syn_07_non_technical_leadership",
+          "field": "experience[0]",
+          "expected": "Business Data Analyst @ InsightGrid Analytics",
+          "extracted": "Business Data Analyst @ InsightGrid Analytics",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "InsightGrid Analytics | Business Data Analyst | Jun 2024 - Present\n• Automated weekly KPI dashboards using SQL, Pandas, and Tableau.\n• Facil"
+        },
+        {
+          "sample_id": "syn_07_non_technical_leadership",
+          "field": "projects[0]",
+          "expected": "Customer Churn Cohort Study",
+          "extracted": "Customer Churn Cohort Study",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "Customer Churn Cohort Study\n• Built cohort retention tables in SQL and Python for subscription analytics."
+        },
+        {
+          "sample_id": "syn_07_non_technical_leadership",
+          "field": "skills.technical",
+          "expected": [
+            "Excel",
+            "Pandas",
+            "Python",
+            "SQL",
+            "Tableau"
+          ],
+          "extracted": [
+            "Agile",
+            "Pandas",
+            "Python",
+            "SQL",
+            "Scrum",
+            "Tableau"
+          ],
+          "status": "incorrect",
+          "error_category": "skill_mismatch_or_unsupported",
+          "evidence": "missed=['Excel'], extra=['Agile', 'Scrum'], unsupported=[]"
+        }
+      ],
+      "entity_metrics": {
+        "education": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 1,
+          "ext_count": 1
+        },
+        "experience": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 1,
+          "ext_count": 1
+        },
+        "projects": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 1,
+          "ext_count": 1
+        }
+      },
+      "skill_metrics": {
+        "tp": 4,
+        "fp": 2,
+        "fn": 1,
+        "matched": [
+          "Pandas",
+          "Python",
+          "SQL",
+          "Tableau"
+        ],
+        "false_positives": [
+          "Agile",
+          "Scrum"
+        ],
+        "missed": [
+          "Excel"
+        ],
+        "non_technical_expected": 4,
+        "non_technical_matched_in_skills": []
+      },
+      "unsupported_skill_extraction": {
+        "unsupported_skills": [],
+        "count": 0,
+        "extracted_count": 6,
+        "rate": 0.0
+      },
+      "forbidden_skill_leakage": {
+        "leaked": [],
+        "leaked_count": 0,
+        "total_traps": 2,
+        "rate": 0.0
+      },
+      "evidence_grounding": {
+        "total_checks": 19,
+        "traceable_count": 19,
+        "semantic_support_count": 19,
+        "grounded_count": 19,
+        "traceability_accuracy": 1.0,
+        "semantic_support_accuracy": 1.0,
+        "grounding_accuracy": 1.0,
+        "checks": [
+          {
+            "target": "profile.full_name",
+            "value": "Siddharth Menon",
+            "snippet": "Siddharth Menon siddharth.menon@example.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.email",
+            "value": "siddharth.menon@example.org",
+            "snippet": "Siddharth Menon siddharth.menon@example.org | +91 9000000071 | Pune,",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.phone",
+            "value": "+91 9000000071",
+            "snippet": "arth.menon@example.org | +91 9000000071 | Pune, India  EDUCATION",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.location",
+            "value": "Pune, India",
+            "snippet": "e.org | +91 9000000071 | Pune, India  EDUCATION Symbiosis Ins",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "education[0].institution",
+            "value": "Symbiosis Institute of Technology",
+            "snippet": "| Pune, India  EDUCATION Symbiosis Institute of Technology | B.Tech in Computer Sci",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].company",
+            "value": "InsightGrid Analytics",
+            "snippet": "lic Speaking  EXPERIENCE InsightGrid Analytics | Business Data Analyst",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].role",
+            "value": "Business Data Analyst",
+            "snippet": "InsightGrid Analytics | Business Data Analyst | Jun 2024 - Present · A",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[0].title",
+            "value": "Customer Churn Cohort Study",
+            "snippet": "rations leads.  PROJECTS Customer Churn Cohort Study · Built cohort retention",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Agile",
+            "value": "Agile",
+            "snippet": "Leadership & Soft Skills: Stakeholder Management, Team Leadership, Agile Scrum, Public Speaking",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Pandas",
+            "value": "Pandas",
+            "snippet": "Technical: Python, SQL, Pandas, Tableau, Excel",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Python",
+            "value": "Python",
+            "snippet": "Technical: Python, SQL, Pandas, Tableau, Excel",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.SQL",
+            "value": "SQL",
+            "snippet": "Technical: Python, SQL, Pandas, Tableau, Excel",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Scrum",
+            "value": "Scrum",
+            "snippet": "Leadership & Soft Skills: Stakeholder Management, Team Leadership, Agile Scrum, Public Speaking",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Tableau",
+            "value": "Tableau",
+            "snippet": "Technical: Python, SQL, Pandas, Tableau, Excel",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[0].Python",
+            "value": "Python",
+            "snippet": "Built cohort retention tables in SQL and Python for subscription analytics.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[0].SQL",
+            "value": "SQL",
+            "snippet": "Built cohort retention tables in SQL and Python for subscription analytics.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].Pandas",
+            "value": "Pandas",
+            "snippet": "Automated weekly KPI dashboards using SQL, Pandas, and Tableau.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].SQL",
+            "value": "SQL",
+            "snippet": "Automated weekly KPI dashboards using SQL, Pandas, and Tableau.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].Tableau",
+            "value": "Tableau",
+            "snippet": "Automated weekly KPI dashboards using SQL, Pandas, and Tableau.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          }
+        ]
+      },
+      "missing_abstention": {
+        "correctly_abstained": 0,
+        "false_fabrications": []
+      }
+    },
+    {
+      "sample_id": "syn_08_docx_nonstandard_headers",
+      "file_type": "docx",
+      "layout_type": "nonstandard_headers",
+      "is_synthetic": true,
+      "requires_ocr": false,
+      "tesseract_available": false,
+      "parse_outcome": "success",
+      "ocr_status": "not_required",
+      "error_message": null,
+      "latency_ms": 73.26,
+      "ai_telemetry": {
+        "ai_client_available": false,
+        "planned_repair_targets": 1,
+        "ai_invoked": false,
+        "ai_used": false,
+        "ai_repairs_accepted": 0,
+        "ai_repairs_rejected": 0,
+        "ai_error": null,
+        "ai_status": "ai_client_unavailable"
+      },
+      "field_comparisons": [
+        {
+          "sample_id": "syn_08_docx_nonstandard_headers",
+          "field": "profile.full_name",
+          "expected": "Meera Deshpande",
+          "extracted": "Meera Deshpande",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "Meera Deshpande meera.deshpande@example."
+        },
+        {
+          "sample_id": "syn_08_docx_nonstandard_headers",
+          "field": "profile.email",
+          "expected": "meera.deshpande@example.com",
+          "extracted": "meera.deshpande@example.com",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "Meera Deshpande meera.deshpande@example.com | +91 9000000081 | Hyder"
+        },
+        {
+          "sample_id": "syn_08_docx_nonstandard_headers",
+          "field": "profile.phone",
+          "expected": "+91 9000000081",
+          "extracted": "+91 9000000081",
+          "status": "correct",
+          "error_category": null,
+          "evidence": ".deshpande@example.com | +91 9000000081 | Hyderabad, India CORE"
+        },
+        {
+          "sample_id": "syn_08_docx_nonstandard_headers",
+          "field": "education[0]",
+          "expected": "B.Tech @ Jawaharlal Nehru Technological University",
+          "extracted": "B.Tech @ Jawaharlal Nehru Technological University",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "API ACADEMIC BACKGROUND Jawaharlal Nehru Technological University — B.Tech ECE (2018 - 202"
+        },
+        {
+          "sample_id": "syn_08_docx_nonstandard_headers",
+          "field": "experience[0]",
+          "expected": "Software Engineer @ Swift Corp",
+          "extracted": "Software Engineer @ Swift Corp",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "Swift Corp | Software Engineer | Jul 2022 - Present\n• Built backend billing services in Java and Spring Boot backed by MySQL.\n• Familiar wit"
+        },
+        {
+          "sample_id": "syn_08_docx_nonstandard_headers",
+          "field": "projects[0]",
+          "expected": "Invoice Reconciliation Tool",
+          "extracted": null,
+          "status": "incorrect",
+          "error_category": "missed_entity",
+          "evidence": ""
+        },
+        {
+          "sample_id": "syn_08_docx_nonstandard_headers",
+          "field": "skills.technical",
+          "expected": [
+            "API Development",
+            "Git",
+            "Java",
+            "MySQL",
+            "REST API",
+            "Spring Boot"
+          ],
+          "extracted": [
+            "API Development",
+            "Git",
+            "Java",
+            "MySQL",
+            "REST API",
+            "Spring Boot"
+          ],
+          "status": "correct",
+          "error_category": null,
+          "evidence": "All 6 skills verified with grounded evidence."
+        }
+      ],
+      "entity_metrics": {
+        "education": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 1,
+          "ext_count": 1
+        },
+        "experience": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0,
+          "gt_count": 1,
+          "ext_count": 1
+        },
+        "projects": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 1,
+          "gt_count": 1,
+          "ext_count": 0
+        }
+      },
+      "skill_metrics": {
+        "tp": 6,
+        "fp": 0,
+        "fn": 0,
+        "matched": [
+          "API Development",
+          "Git",
+          "Java",
+          "MySQL",
+          "REST API",
+          "Spring Boot"
+        ],
+        "false_positives": [],
+        "missed": [],
+        "non_technical_expected": 0,
+        "non_technical_matched_in_skills": []
+      },
+      "unsupported_skill_extraction": {
+        "unsupported_skills": [],
+        "count": 0,
+        "extracted_count": 6,
+        "rate": 0.0
+      },
+      "forbidden_skill_leakage": {
+        "leaked": [],
+        "leaked_count": 0,
+        "total_traps": 2,
+        "rate": 0.0
+      },
+      "evidence_grounding": {
+        "total_checks": 17,
+        "traceable_count": 17,
+        "semantic_support_count": 17,
+        "grounded_count": 17,
+        "traceability_accuracy": 1.0,
+        "semantic_support_accuracy": 1.0,
+        "grounding_accuracy": 1.0,
+        "checks": [
+          {
+            "target": "profile.full_name",
+            "value": "Meera Deshpande",
+            "snippet": "Meera Deshpande meera.deshpande@example.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.email",
+            "value": "meera.deshpande@example.com",
+            "snippet": "Meera Deshpande meera.deshpande@example.com | +91 9000000081 | Hyder",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.phone",
+            "value": "+91 9000000081",
+            "snippet": ".deshpande@example.com | +91 9000000081 | Hyderabad, India CORE",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.location",
+            "value": "Hyderabad, India",
+            "snippet": "e.com | +91 9000000081 | Hyderabad, India CORE COMPETENCIES Java,",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "education[0].institution",
+            "value": "Jawaharlal Nehru Technological University",
+            "snippet": "API ACADEMIC BACKGROUND Jawaharlal Nehru Technological University — B.Tech ECE (2018 - 202",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].company",
+            "value": "Swift Corp",
+            "snippet": "22) | 82% CAREER HISTORY Swift Corp | Software Engineer | Ju",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].role",
+            "value": "Software Engineer",
+            "snippet": "EER HISTORY Swift Corp | Software Engineer | Jul 2022 - Present • B",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Git",
+            "value": "Git",
+            "snippet": "Java, Spring Boot, MySQL, Git, REST API",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Java",
+            "value": "Java",
+            "snippet": "Java, Spring Boot, MySQL, Git, REST API",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.MySQL",
+            "value": "MySQL",
+            "snippet": "Java, Spring Boot, MySQL, Git, REST API",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.REST API",
+            "value": "REST API",
+            "snippet": "Java, Spring Boot, MySQL, Git, REST API",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "skills.Spring Boot",
+            "value": "Spring Boot",
+            "snippet": "Java, Spring Boot, MySQL, Git, REST API",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].API Development",
+            "value": "API Development",
+            "snippet": "Designed REST endpoints in Java for automated ledger verification.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].Java",
+            "value": "Java",
+            "snippet": "Built backend billing services in Java and Spring Boot backed by MySQL.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].MySQL",
+            "value": "MySQL",
+            "snippet": "Built backend billing services in Java and Spring Boot backed by MySQL.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].REST API",
+            "value": "REST API",
+            "snippet": "Designed REST endpoints in Java for automated ledger verification.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "experience[0].Spring Boot",
+            "value": "Spring Boot",
+            "snippet": "Built backend billing services in Java and Spring Boot backed by MySQL.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          }
+        ]
+      },
+      "missing_abstention": {
+        "correctly_abstained": 0,
+        "false_fabrications": []
+      }
+    },
+    {
+      "sample_id": "syn_09_scanned_clean_pdf",
+      "file_type": "scanned_pdf",
+      "layout_type": "scanned_single_page",
+      "is_synthetic": true,
+      "requires_ocr": true,
+      "tesseract_available": false,
+      "parse_outcome": "ocr_unavailable",
+      "ocr_status": "ocr_unavailable",
+      "error_message": "The uploaded document contains no readable text.",
+      "latency_ms": 357.65,
+      "ai_telemetry": {
+        "ai_client_available": false,
+        "planned_repair_targets": 0,
+        "ai_invoked": false,
+        "ai_used": false,
+        "ai_repairs_accepted": 0,
+        "ai_repairs_rejected": 0,
+        "ai_error": null,
+        "ai_status": "skipped_ocr_unavailable"
+      },
+      "field_comparisons": [
+        {
+          "sample_id": "syn_09_scanned_clean_pdf",
+          "field": "profile.full_name",
+          "expected": "Arjun Malhotra",
+          "extracted": null,
+          "status": "incorrect",
+          "error_category": "ocr_unavailable",
+          "evidence": "Scanned PDF has no text layer and Tesseract OCR is unavailable."
+        },
+        {
+          "sample_id": "syn_09_scanned_clean_pdf",
+          "field": "profile.email",
+          "expected": "arjun.malhotra@example.com",
+          "extracted": null,
+          "status": "incorrect",
+          "error_category": "ocr_unavailable",
+          "evidence": "Scanned PDF has no text layer and Tesseract OCR is unavailable."
+        },
+        {
+          "sample_id": "syn_09_scanned_clean_pdf",
+          "field": "profile.phone",
+          "expected": "+91 9000000091",
+          "extracted": null,
+          "status": "incorrect",
+          "error_category": "ocr_unavailable",
+          "evidence": "Scanned PDF has no text layer and Tesseract OCR is unavailable."
+        }
+      ],
+      "entity_metrics": {},
+      "skill_metrics": {},
+      "unsupported_skill_extraction": {
+        "unsupported_skills": [],
+        "count": 0,
+        "extracted_count": 0,
+        "rate": null
+      },
+      "forbidden_skill_leakage": {
+        "leaked": [],
+        "leaked_count": 0,
+        "total_traps": 1,
+        "rate": null
+      },
+      "evidence_grounding": {},
+      "missing_abstention": {
+        "correctly_abstained": 0,
+        "false_fabrications": []
+      }
+    },
+    {
+      "sample_id": "syn_10_scanned_multi_page",
+      "file_type": "scanned_pdf",
+      "layout_type": "scanned_multi_page",
+      "is_synthetic": true,
+      "requires_ocr": true,
+      "tesseract_available": false,
+      "parse_outcome": "ocr_unavailable",
+      "ocr_status": "ocr_unavailable",
+      "error_message": "The uploaded document contains no readable text.",
+      "latency_ms": 958.92,
+      "ai_telemetry": {
+        "ai_client_available": false,
+        "planned_repair_targets": 0,
+        "ai_invoked": false,
+        "ai_used": false,
+        "ai_repairs_accepted": 0,
+        "ai_repairs_rejected": 0,
+        "ai_error": null,
+        "ai_status": "skipped_ocr_unavailable"
+      },
+      "field_comparisons": [
+        {
+          "sample_id": "syn_10_scanned_multi_page",
+          "field": "profile.full_name",
+          "expected": "Priya Deshmukh",
+          "extracted": null,
+          "status": "incorrect",
+          "error_category": "ocr_unavailable",
+          "evidence": "Scanned PDF has no text layer and Tesseract OCR is unavailable."
+        },
+        {
+          "sample_id": "syn_10_scanned_multi_page",
+          "field": "profile.email",
+          "expected": "priya.deshmukh@example.org",
+          "extracted": null,
+          "status": "incorrect",
+          "error_category": "ocr_unavailable",
+          "evidence": "Scanned PDF has no text layer and Tesseract OCR is unavailable."
+        },
+        {
+          "sample_id": "syn_10_scanned_multi_page",
+          "field": "profile.phone",
+          "expected": "+1-555-0192",
+          "extracted": null,
+          "status": "incorrect",
+          "error_category": "ocr_unavailable",
+          "evidence": "Scanned PDF has no text layer and Tesseract OCR is unavailable."
+        }
+      ],
+      "entity_metrics": {},
+      "skill_metrics": {},
+      "unsupported_skill_extraction": {
+        "unsupported_skills": [],
+        "count": 0,
+        "extracted_count": 0,
+        "rate": null
+      },
+      "forbidden_skill_leakage": {
+        "leaked": [],
+        "leaked_count": 0,
+        "total_traps": 1,
+        "rate": null
+      },
+      "evidence_grounding": {},
+      "missing_abstention": {
+        "correctly_abstained": 0,
+        "false_fabrications": []
+      }
+    }
+  ]
+}

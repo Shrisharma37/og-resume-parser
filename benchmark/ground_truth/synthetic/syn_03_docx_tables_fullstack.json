@@ -1,0 +1,106 @@
+{
+  "sample_id": "syn_03_docx_tables_fullstack",
+  "resume_path": "benchmark/resumes/synthetic/docx/syn_03_docx_tables_fullstack.docx",
+  "file_type": "docx",
+  "layout_type": "table_heavy",
+  "is_synthetic": true,
+  "verified_by": "benchmark_author",
+  "verified_at": "2026-12-03",
+  "expected_ocr": {
+    "requires_ocr": false,
+    "expected_page_count": 1
+  },
+  "profile": {
+    "full_name": "Kiran Kulkarni",
+    "email": "kiran.kulkarni@example.edu",
+    "phone": "(555) 018-2233",
+    "location": "Seattle, WA",
+    "linkedin_url": "https://linkedin.com/in/kirankulkarni",
+    "github_url": "https://github.com/kirankulkarni"
+  },
+  "education": [
+    {
+      "institution": "University of Washington",
+      "degree": "B.S.",
+      "field_of_study": "Informatics",
+      "start_date": "2019",
+      "end_date": "2023",
+      "grade_or_gpa": "3.9/4.0"
+    },
+    {
+      "institution": "Lincoln High School",
+      "degree": "High School Diploma",
+      "field_of_study": null,
+      "start_date": null,
+      "end_date": "2019",
+      "grade_or_gpa": "94%"
+    }
+  ],
+  "experience": [
+    {
+      "company": "BrightCart Commerce",
+      "role": "Full-Stack Developer",
+      "experience_type": "full_time",
+      "start_date": "2023-01",
+      "end_date": "2025-08",
+      "expected_technologies": [
+        "React",
+        "TypeScript",
+        "Node.js",
+        "PostgreSQL",
+        "Jest",
+        "Unit Testing"
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "title": "PulseBoard — Incident Status Dashboard",
+      "role": null,
+      "expected_technologies": [
+        "Next.js",
+        "Express.js",
+        "API Development"
+      ]
+    }
+  ],
+  "skills": {
+    "technical_skills": [
+      "React",
+      "TypeScript",
+      "Next.js",
+      "Tailwind CSS",
+      "Node.js",
+      "Express.js",
+      "PostgreSQL",
+      "Docker",
+      "Jest",
+      "Unit Testing",
+      "API Development"
+    ],
+    "non_technical_skills": [],
+    "contextual_skills": [
+      {
+        "skill": "Unit Testing",
+        "expected_source_section": "experience",
+        "expected_evidence_substrings": [
+          "unit tests"
+        ]
+      }
+    ],
+    "forbidden_skills": [
+      {
+        "skill": "Go",
+        "reason": "aspirational",
+        "mention_text": "Planning to learn Go"
+      },
+      {
+        "skill": "MongoDB",
+        "reason": "absent",
+        "mention_text": null
+      }
+    ]
+  },
+  "expected_absent_fields": [],
+  "notes": "DOCX with Word table education, bullet-separated header, and aspirational Go."
+}

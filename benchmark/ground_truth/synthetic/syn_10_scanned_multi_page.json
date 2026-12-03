@@ -1,0 +1,81 @@
+{
+  "sample_id": "syn_10_scanned_multi_page",
+  "resume_path": "benchmark/resumes/synthetic/scanned_pdf/syn_10_scanned_multi_page.pdf",
+  "file_type": "scanned_pdf",
+  "layout_type": "scanned_multi_page",
+  "is_synthetic": true,
+  "verified_by": "benchmark_author",
+  "verified_at": "2026-12-03",
+  "expected_ocr": {
+    "requires_ocr": true,
+    "expected_page_count": 2
+  },
+  "profile": {
+    "full_name": "Priya Deshmukh",
+    "email": "priya.deshmukh@example.org",
+    "phone": "+1-555-0192",
+    "location": "Boston, MA",
+    "linkedin_url": null,
+    "github_url": null
+  },
+  "education": [
+    {
+      "institution": "Northeastern University",
+      "degree": "M.S.",
+      "field_of_study": "Information Systems",
+      "start_date": "2021",
+      "end_date": "2023",
+      "grade_or_gpa": "3.75/4.0"
+    }
+  ],
+  "experience": [
+    {
+      "company": "HarborCloud Inc.",
+      "role": "DevOps Engineer",
+      "experience_type": "full_time",
+      "start_date": "2023-08",
+      "end_date": "Present",
+      "expected_technologies": [
+        "AWS",
+        "Terraform",
+        "Python",
+        "Linux",
+        "Docker"
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "title": "InfraDrift Checker",
+      "role": null,
+      "expected_technologies": [
+        "Python",
+        "Terraform"
+      ]
+    }
+  ],
+  "skills": {
+    "technical_skills": [
+      "Terraform",
+      "Docker",
+      "AWS",
+      "Linux",
+      "Python",
+      "Git"
+    ],
+    "non_technical_skills": [],
+    "contextual_skills": [],
+    "forbidden_skills": [
+      {
+        "skill": "Kubernetes",
+        "reason": "absent",
+        "mention_text": null
+      }
+    ]
+  },
+  "expected_absent_fields": [
+    "profile.linkedin_url",
+    "profile.github_url"
+  ],
+  "notes": "Two-page raster image PDF with zero embedded text layer; exercises multi-page OCR handling."
+}

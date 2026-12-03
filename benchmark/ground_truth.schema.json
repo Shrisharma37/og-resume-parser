@@ -1,0 +1,194 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://niyukti.local/benchmark/ground_truth.schema.json",
+  "title": "Niyukti Resume Parser Ground-Truth Schema",
+  "description": "Manually verified expected extraction schema for Phase 1 benchmark evaluation. Expected values must come from human inspection of the source resume, never from parser or LLM output.",
+  "type": "object",
+  "required": [
+    "sample_id",
+    "resume_path",
+    "file_type",
+    "layout_type",
+    "is_synthetic",
+    "verified_by",
+    "verified_at",
+    "profile",
+    "education",
+    "experience",
+    "projects",
+    "skills"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "sample_id": {
+      "type": "string",
+      "minLength": 2,
+      "pattern": "^[a-zA-Z0-9_-]+$"
+    },
+    "resume_path": {
+      "type": "string",
+      "description": "Path relative to repository root (e.g., benchmark/resumes/synthetic/pdf/syn_01_single_col_backend.pdf)"
+    },
+    "file_type": {
+      "type": "string",
+      "enum": ["pdf", "docx", "scanned_pdf"]
+    },
+    "layout_type": {
+      "type": "string",
+      "enum": [
+        "single_column",
+        "two_column",
+        "table_heavy",
+        "glued_header",
+        "minimal_sparse",
+        "multi_page",
+        "nonstandard_headers",
+        "scanned_single_page",
+        "scanned_multi_page"
+      ]
+    },
+    "is_synthetic": {
+      "type": "boolean"
+    },
+    "verified_by": {
+      "type": "string",
+      "minLength": 2
+    },
+    "verified_at": {
+      "type": "string",
+      "format": "date"
+    },
+    "expected_ocr": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requires_ocr": { "type": "boolean" },
+        "expected_page_count": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "required": ["full_name", "email", "phone"],
+      "additionalProperties": false,
+      "properties": {
+        "full_name": { "type": ["string", "null"] },
+        "email": { "type": ["string", "null"] },
+        "phone": { "type": ["string", "null"] },
+        "location": { "type": ["string", "null"] },
+        "linkedin_url": { "type": ["string", "null"] },
+        "github_url": { "type": ["string", "null"] }
+      }
+    },
+    "education": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["institution"],
+        "additionalProperties": false,
+        "properties": {
+          "institution": { "type": ["string", "null"] },
+          "degree": { "type": ["string", "null"] },
+          "field_of_study": { "type": ["string", "null"] },
+          "start_date": { "type": ["string", "null"] },
+          "end_date": { "type": ["string", "null"] },
+          "grade_or_gpa": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "experience": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["role"],
+        "additionalProperties": false,
+        "properties": {
+          "company": { "type": ["string", "null"] },
+          "role": { "type": ["string", "null"] },
+          "experience_type": {
+            "type": ["string", "null"],
+            "enum": ["full_time", "internship", "virtual_internship", "volunteer", "freelance", "contract", "part_time", null]
+          },
+          "start_date": { "type": ["string", "null"] },
+          "end_date": { "type": ["string", "null"] },
+          "expected_technologies": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      }
+    },
+    "projects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["title"],
+        "additionalProperties": false,
+        "properties": {
+          "title": { "type": "string" },
+          "role": { "type": ["string", "null"] },
+          "expected_technologies": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      }
+    },
+    "skills": {
+      "type": "object",
+      "required": ["technical_skills", "non_technical_skills", "forbidden_skills"],
+      "additionalProperties": false,
+      "properties": {
+        "technical_skills": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "non_technical_skills": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "contextual_skills": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["skill", "expected_source_section", "expected_evidence_substrings"],
+            "additionalProperties": false,
+            "properties": {
+              "skill": { "type": "string" },
+              "expected_source_section": {
+                "type": "string",
+                "enum": ["skills", "projects", "experience"]
+              },
+              "expected_evidence_substrings": {
+                "type": "array",
+                "items": { "type": "string" }
+              }
+            }
+          }
+        },
+        "forbidden_skills": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["skill", "reason"],
+            "additionalProperties": false,
+            "properties": {
+              "skill": { "type": "string" },
+              "reason": {
+                "type": "string",
+                "enum": ["aspirational", "negated", "unrelated_context", "ambiguous_hedge", "title_only", "absent"]
+              },
+              "mention_text": { "type": ["string", "null"] }
+            }
+          }
+        }
+      }
+    },
+    "expected_absent_fields": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "notes": {
+      "type": "string"
+    }
+  }
+}

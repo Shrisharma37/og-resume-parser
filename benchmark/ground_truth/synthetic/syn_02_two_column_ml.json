@@ -1,0 +1,104 @@
+{
+  "sample_id": "syn_02_two_column_ml",
+  "resume_path": "benchmark/resumes/synthetic/pdf/syn_02_two_column_ml.pdf",
+  "file_type": "pdf",
+  "layout_type": "two_column",
+  "is_synthetic": true,
+  "verified_by": "benchmark_author",
+  "verified_at": "2026-12-03",
+  "expected_ocr": {
+    "requires_ocr": false,
+    "expected_page_count": 1
+  },
+  "profile": {
+    "full_name": "Ananya Nair",
+    "email": "ananya.nair@example.org",
+    "phone": "+91 9000000021",
+    "location": null,
+    "linkedin_url": "https://linkedin.com/in/ananya-nair-ml",
+    "github_url": "https://github.com/ananyanairml"
+  },
+  "education": [
+    {
+      "institution": "IIT Madras",
+      "degree": "M.Tech",
+      "field_of_study": "Data Science",
+      "start_date": "2022",
+      "end_date": "2024",
+      "grade_or_gpa": "9.2/10"
+    },
+    {
+      "institution": "NIT Calicut",
+      "degree": "B.Tech",
+      "field_of_study": "Computer Science",
+      "start_date": "2018",
+      "end_date": "2022",
+      "grade_or_gpa": "8.75/10"
+    }
+  ],
+  "experience": [
+    {
+      "company": "VectorMind Research",
+      "role": "ML Engineer",
+      "experience_type": "full_time",
+      "start_date": "2024-07",
+      "end_date": "Present",
+      "expected_technologies": [
+        "Python",
+        "PyTorch",
+        "Docker",
+        "SQL"
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "title": "DocSearch — Hybrid Retrieval Assistant",
+      "role": null,
+      "expected_technologies": [
+        "ChromaDB",
+        "Python"
+      ]
+    },
+    {
+      "title": "VisionLane — Real-Time Road Segmentation",
+      "role": null,
+      "expected_technologies": [
+        "OpenCV",
+        "NumPy"
+      ]
+    }
+  ],
+  "skills": {
+    "technical_skills": [
+      "Python",
+      "PyTorch",
+      "Scikit-Learn",
+      "Pandas",
+      "NumPy",
+      "SQL",
+      "OpenCV",
+      "Docker",
+      "Git",
+      "ChromaDB"
+    ],
+    "non_technical_skills": [],
+    "contextual_skills": [],
+    "forbidden_skills": [
+      {
+        "skill": "TensorFlow",
+        "reason": "absent",
+        "mention_text": null
+      },
+      {
+        "skill": "AWS",
+        "reason": "absent",
+        "mention_text": null
+      }
+    ]
+  },
+  "expected_absent_fields": [
+    "profile.location"
+  ],
+  "notes": "Two-column layout with full-width header banner and schemeless social URLs."
+}

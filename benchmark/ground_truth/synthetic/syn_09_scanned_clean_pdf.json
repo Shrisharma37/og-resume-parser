@@ -1,0 +1,79 @@
+{
+  "sample_id": "syn_09_scanned_clean_pdf",
+  "resume_path": "benchmark/resumes/synthetic/scanned_pdf/syn_09_scanned_clean_pdf.pdf",
+  "file_type": "scanned_pdf",
+  "layout_type": "scanned_single_page",
+  "is_synthetic": true,
+  "verified_by": "benchmark_author",
+  "verified_at": "2026-12-03",
+  "expected_ocr": {
+    "requires_ocr": true,
+    "expected_page_count": 1
+  },
+  "profile": {
+    "full_name": "Arjun Malhotra",
+    "email": "arjun.malhotra@example.com",
+    "phone": "+91 9000000091",
+    "location": "Noida, India",
+    "linkedin_url": null,
+    "github_url": null
+  },
+  "education": [
+    {
+      "institution": "Delhi Technological University",
+      "degree": "B.Tech",
+      "field_of_study": "Software Engineering",
+      "start_date": "2020",
+      "end_date": "2024",
+      "grade_or_gpa": "8.7/10"
+    }
+  ],
+  "experience": [
+    {
+      "company": "CoreStack Systems",
+      "role": "Backend Developer",
+      "experience_type": "full_time",
+      "start_date": "2024-06",
+      "end_date": "Present",
+      "expected_technologies": [
+        "FastAPI",
+        "PostgreSQL",
+        "API Development"
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "title": "TelemetryIngest",
+      "role": null,
+      "expected_technologies": [
+        "Python",
+        "Docker"
+      ]
+    }
+  ],
+  "skills": {
+    "technical_skills": [
+      "Python",
+      "FastAPI",
+      "PostgreSQL",
+      "Docker",
+      "Git",
+      "API Development"
+    ],
+    "non_technical_skills": [],
+    "contextual_skills": [],
+    "forbidden_skills": [
+      {
+        "skill": "Kubernetes",
+        "reason": "absent",
+        "mention_text": null
+      }
+    ]
+  },
+  "expected_absent_fields": [
+    "profile.linkedin_url",
+    "profile.github_url"
+  ],
+  "notes": "Pure raster image PDF with zero embedded text layer; exercises live OCR availability and scanned-PDF reporting."
+}

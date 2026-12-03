@@ -1,0 +1,110 @@
+{
+  "sample_id": "syn_04_glued_header_unicode",
+  "resume_path": "benchmark/resumes/synthetic/pdf/syn_04_glued_header_unicode.pdf",
+  "file_type": "pdf",
+  "layout_type": "glued_header",
+  "is_synthetic": true,
+  "verified_by": "benchmark_author",
+  "verified_at": "2026-12-03",
+  "expected_ocr": {
+    "requires_ocr": false,
+    "expected_page_count": 1
+  },
+  "profile": {
+    "full_name": "José García",
+    "email": "jose.garcia@example.org",
+    "phone": "+91 9000000041",
+    "location": null,
+    "linkedin_url": "https://www.linkedin.com/in/jose-garcia-dev",
+    "github_url": "https://github.com/josegarciadev"
+  },
+  "education": [
+    {
+      "institution": "National Institute of Technology",
+      "degree": "B.Tech",
+      "field_of_study": "CSE",
+      "start_date": null,
+      "end_date": "2027",
+      "grade_or_gpa": "8.64/10"
+    },
+    {
+      "institution": "Central Academy",
+      "degree": "Class XII",
+      "field_of_study": null,
+      "start_date": null,
+      "end_date": "2023",
+      "grade_or_gpa": "93.8%"
+    },
+    {
+      "institution": "Central Academy",
+      "degree": "Class X",
+      "field_of_study": null,
+      "start_date": null,
+      "end_date": "2021",
+      "grade_or_gpa": "95.0%"
+    }
+  ],
+  "experience": [
+    {
+      "company": "FinBridge Labs",
+      "role": "Backend Intern",
+      "experience_type": "internship",
+      "start_date": "2025-02",
+      "end_date": "2025-04",
+      "expected_technologies": [
+        "FastAPI",
+        "Python"
+      ]
+    },
+    {
+      "company": null,
+      "role": "CloudOps Virtual Intern",
+      "experience_type": "virtual_internship",
+      "start_date": "2026-01",
+      "end_date": null,
+      "expected_technologies": [
+        "Docker"
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "title": "Python Utility — Log Rotation Runner",
+      "role": null,
+      "expected_technologies": [
+        "Bash"
+      ]
+    },
+    {
+      "title": "FleetView",
+      "role": null,
+      "expected_technologies": [
+        "React"
+      ]
+    }
+  ],
+  "skills": {
+    "technical_skills": [
+      "Python",
+      "Java",
+      "FastAPI",
+      "React",
+      "Docker",
+      "Git",
+      "Bash"
+    ],
+    "non_technical_skills": [],
+    "contextual_skills": [],
+    "forbidden_skills": [
+      {
+        "skill": "Kubernetes",
+        "reason": "absent",
+        "mention_text": null
+      }
+    ]
+  },
+  "expected_absent_fields": [
+    "profile.location"
+  ],
+  "notes": "Glued Unicode header, embedded PDF links, 3 education rows, virtual internship, title-only Python in project 1."
+}

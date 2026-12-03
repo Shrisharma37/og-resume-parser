@@ -43,7 +43,8 @@ _BASE_CANONICAL_SECTIONS: Dict[str, List[str]] = {
     ],
     "projects": [
         r"(?:key|academic|personal|technical|recent|featured|major|mini|selected|open\s+source|capstone|course)\s*projects?",
-        r"project\s+(?:work|experience)",
+        r"(?:key|technical|engineering|selected|major|notable|capstone)\s+initiatives?",
+        r"project\s+(?:work|experience|initiatives?)",
         r"open\s+source\s+contributions?",
     ],
     "skills": [
@@ -80,8 +81,8 @@ _BASE_CANONICAL_SECTIONS: Dict[str, List[str]] = {
     ],
     "volunteering": [
         r"volunteering",
-        r"volunteer(?:ing)?\s+(?:experience|work)",
-        r"(?:community|social)\s+(?:service|involvement|work)",
+        r"volunteer(?:ing)?\s+(?:experience|work|initiatives?)",
+        r"(?:community|social)\s+(?:service|involvement|work|initiatives?)",
         r"ngo\s+experience",
     ],
 }

@@ -225,7 +225,7 @@ def test_forbidden_skill_leakage_and_unsupported_extraction_denominators():
 def test_unit_mocked_hybrid_accurate_ai_telemetry_and_repair_accounting():
     """
     Isolated UNIT TEST using an injected mock repair client on synthetic syn_02
-    (where LOCAL_FAST misses full_name='Ananya Nair') strictly to verify evaluator AI telemetry.
+    (where profile.summary is omitted in local extraction) strictly to verify evaluator AI telemetry.
     Never written into live benchmark reports.
     """
     gt_path = Path("benchmark/ground_truth/synthetic/syn_02_two_column_ml.json")
@@ -241,8 +241,8 @@ def test_unit_mocked_hybrid_accurate_ai_telemetry_and_repair_accounting():
                 action="update",
                 fields=[
                     FieldPatch(
-                        field="full_name",
-                        value="Ananya Nair",
+                        field="summary",
+                        value="ML & NLP Engineer",
                         confidence=0.95,
                         evidence="Ananya Nair | ML & NLP Engineer",
                         is_supported_by_source=True,
@@ -275,3 +275,63 @@ def test_unit_mocked_hybrid_accurate_ai_telemetry_and_repair_accounting():
 def test_validate_ground_truth_record_flags_missing_keys(tmp_path: Path):
     errs = validate_ground_truth_record({"sample_id": "bad"}, tmp_path / "bad.json")
     assert len(errs) >= 5
+
+
+def test_evidence_grounding_handles_schemeless_urls_and_rejects_mismatched_urls():
+    source_text = (
+        "Ananya Nair\n"
+        "linkedin.com/in/ananya-nair-ml | github.com/ananyanairml\n"
+        "PROJECTS\n"
+        "PulseBoard\n"
+        "Built live alerting views in Next.js backed by Express.js APIs.\n"
+        "API Notes\n"
+        "Reviewed API documentation and external pricing links.\n"
+    )
+    parsed_dict = {
+        "metadata": {
+            "provenance": [
+                {
+                    "field_path": "profile.linkedin_url",
+                    "value": "https://linkedin.com/in/ananya-nair-ml",
+                    "evidence_snippet": "linkedin.com/in/ananya-nair-ml | github.com/ananyanairml",
+                },
+                {
+                    "field_path": "profile.github_url",
+                    "value": "https://github.com/wronguser",
+                    "evidence_snippet": "linkedin.com/in/ananya-nair-ml | github.com/ananyanairml",
+                },
+            ]
+        },
+        "technical_skills": {"technologies": [], "skill_details": []},
+        "projects": [
+            {
+                "title": "PulseBoard",
+                "description": "Built live alerting views in Next.js backed by Express.js APIs.",
+                "source_evidence": "PulseBoard\nBuilt live alerting views in Next.js backed by Express.js APIs.",
+                "technologies": ["API Development"],
+                "technology_evidence": {
+                    "API Development": [
+                        {"text": "Built live alerting views in Next.js backed by Express.js APIs.", "match_type": "semantic"}
+                    ]
+                },
+            },
+            {
+                "title": "API Notes",
+                "description": "Reviewed API documentation and external pricing links.",
+                "source_evidence": "API Notes\nReviewed API documentation and external pricing links.",
+                "technologies": ["API Development"],
+                "technology_evidence": {
+                    "API Development": [
+                        {"text": "Reviewed API documentation and external pricing links.", "match_type": "semantic"}
+                    ]
+                },
+            },
+        ],
+        "experience": [],
+    }
+    res = evaluate_evidence_grounding(parsed_dict, source_text)
+    by_target = {c["target"]: c for c in res["checks"]}
+    assert by_target["profile.linkedin_url"]["grounded"] is True
+    assert by_target["profile.github_url"]["semantically_supports"] is False
+    assert by_target["projects[0].API Development"]["grounded"] is True
+    assert by_target["projects[1].API Development"]["semantically_supports"] is False

@@ -762,6 +762,12 @@ def validate_semantic(
     return issues
 
 
+def _norm_dashes_and_ws(text: str) -> str:
+    """Normalizes horizontal separator dashes/middots and whitespace for provenance lookup."""
+    out = re.sub(r"\s*[—–·\-]\s*", " - ", text.lower())
+    return re.sub(r"\s+", " ", out).strip()
+
+
 def _find_evidence_in_text(
     value: Any,
     original_text: str,
@@ -777,13 +783,17 @@ def _find_evidence_in_text(
     if not original_text:
         return None, "none", None
 
-    page_num: Optional[int] = None
-    if pages:
+    def _lookup_page(needle: str) -> Optional[int]:
+        if not pages or not needle:
+            return None
+        needle_low = needle.lower()
         for p in pages:
             p_txt = p.get("original_text") or p.get("text") or ""
-            if val_str.lower() in p_txt.lower():
-                page_num = p.get("page_number")
-                break
+            if needle_low in p_txt.lower():
+                return p.get("page_number")
+        return None
+
+    page_num = _lookup_page(val_str)
 
     # 1. Exact case-insensitive match in original text
     idx = original_text.lower().find(val_str.lower())
@@ -801,6 +811,30 @@ def _find_evidence_in_text(
         start = max(0, idx_norm - 25)
         end = min(len(norm_orig), idx_norm + len(norm_val) + 25)
         return norm_orig[start:end].strip(), "normalized", page_num
+
+    # 2b. URL scheme-less equivalence (e.g. 'https://linkedin.com/in/x' -> 'linkedin.com/in/x' in original_text)
+    if re.match(r"^https?://", val_str, re.IGNORECASE):
+        bare_url = re.sub(r"^https?://", "", val_str, flags=re.IGNORECASE)
+        no_www = re.sub(r"^www\.", "", bare_url, flags=re.IGNORECASE)
+        for variant in (bare_url, no_www):
+            if not variant:
+                continue
+            v_idx = original_text.lower().find(variant.lower())
+            if v_idx != -1:
+                start = max(0, v_idx - 25)
+                end = min(len(original_text), v_idx + len(variant) + 25)
+                snippet = original_text[start:end].replace("\n", " ").strip()
+                return snippet, "normalized", page_num or _lookup_page(variant)
+
+    # 2c. Dash/middot equivalence preserving original line text (e.g. 'Title — Sub' <-> 'Title · Sub')
+    dash_val = _norm_dashes_and_ws(val_str)
+    if dash_val and len(dash_val) >= 4:
+        for orig_line in original_text.splitlines():
+            orig_clean = orig_line.strip()
+            if not orig_clean:
+                continue
+            if dash_val in _norm_dashes_and_ws(orig_clean):
+                return orig_clean[:120], "normalized", page_num or _lookup_page(orig_clean)
 
     # 3. Date token numeric anchor check (e.g. '2024-02' matching 'Feb 2024')
     if re.fullmatch(r"\d{4}-\d{2}", val_str):
@@ -900,6 +934,14 @@ def build_and_validate_provenance(
             if ev_clean and (not original_text or ev_clean.lower() in original_text.lower() or re.sub(r"\s+", " ", ev_clean.lower()) in re.sub(r"\s+", " ", original_text.lower())):
                 snip = ev_clean[:120]
                 strength = "contextual"
+            elif ev_clean and original_text:
+                # Match an individual line from entity source_evidence that exists verbatim in original_text
+                for ev_line in ev_clean.splitlines():
+                    ln = ev_line.strip()
+                    if ln and len(ln) >= 4 and ln.lower() in original_text.lower():
+                        snip = ln[:120]
+                        strength = "contextual"
+                        break
         if path in error_paths:
             status = "invalid"
         elif path in warning_paths:

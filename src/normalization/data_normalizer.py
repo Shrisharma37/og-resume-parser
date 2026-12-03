@@ -144,6 +144,18 @@ def _normalize_phone_value(raw_phone: Optional[str]) -> Tuple[Optional[str], Opt
             transforms.append(f"profile.phone: normalized '{orig}' -> '{normalized}'")
         return normalized, orig, transforms
 
+    # Preserve international grouped phones such as '+1-555-0141' or '+34 612345678'
+    m_intl = re.fullmatch(r"\+(\d{1,3})[-.\s]+([\d\s().-]{7,18})", compact)
+    if m_intl:
+        sub_clean = re.sub(r"\s+", " ", m_intl.group(2)).strip()
+        if orig.startswith(f"+{m_intl.group(1)}-"):
+            normalized = f"+{m_intl.group(1)}-{sub_clean}"
+        else:
+            normalized = f"+{m_intl.group(1)} {sub_clean}"
+        if normalized != orig:
+            transforms.append(f"profile.phone: normalized '{orig}' -> '{normalized}'")
+        return normalized, orig, transforms
+
     return compact, orig, transforms
 
 

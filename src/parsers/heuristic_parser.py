@@ -30,6 +30,8 @@ _SOCIAL_KB = _PROFILE_KB.get("social_and_portfolio_rules", {})
 PHONE_PATTERNS = [
     re.compile(r"(?:\+?91[-.\s]?)?[6-9]\d{4}[-.\s]?\d{5}(?=\D|$)"),
     re.compile(r"(?:\+\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}(?=\D|$)"),
+    # International +country_code format (e.g. +1-555-0141, +34 612345678, +44 20 7946 0958, +61 4 1234 5678)
+    re.compile(r"(?<![A-Za-z0-9./+])\+\d{1,3}[-.\s]+(?:\(?\d{1,5}\)?[-.\s]*){1,4}\d{3,6}(?=\D|$)"),
     re.compile(r"(?<!\d)[6-9]\d{9}(?=\D|$)"),
     re.compile(r"(?<!\d)\d{3}[-.\s]\d{3}[-.\s]\d{4}(?=\D|$)"),
 ]
@@ -98,11 +100,23 @@ def _extract_phone(text: str) -> Optional[str]:
                 candidate = match.group(0).strip()
                 if YEAR_RANGE_RE.search(candidate):
                     continue
+                # Reject IPv4/dotted version sequences and slash-delimited dates
+                if re.fullmatch(r"\+?\d+\.\d+\.\d+(?:\.\d+)?", candidate):
+                    continue
+                if re.fullmatch(r"\+?(?:19|20)\d{2}[-.\s]\d{1,2}[-.\s]\d{1,2}", candidate):
+                    continue
+                end_idx = match.end()
+                start_idx = match.start()
+                if start_idx > 0 and line_clean[start_idx - 1] in ("/", "."):
+                    continue
+                if end_idx < len(line_clean) and line_clean[end_idx] in ("/", "%"):
+                    continue
                 digits = re.sub(r"\D", "", candidate)
                 # Discard 8-digit strings that look like year spans e.g. 20192023
                 if len(digits) == 8 and (digits.startswith("19") or digits.startswith("20")):
                     continue
-                if 10 <= len(digits) <= 15:
+                min_digits = 8 if candidate.startswith("+") else 10
+                if min_digits <= len(digits) <= 15:
                     return candidate
     return None
 
@@ -111,7 +125,7 @@ _SECTION_HEADER_WORDS = {
     "summary", "objective", "career objective", "professional summary",
     "education", "academics", "academic background", "qualifications",
     "experience", "work experience", "professional experience", "employment",
-    "projects", "key projects", "academic projects", "personal projects",
+    "projects", "key projects", "academic projects", "personal projects", "key initiatives",
     "skills", "technical skills", "core competencies", "technologies",
     "certifications", "certificates", "achievements", "awards", "honors",
     "publications", "languages", "volunteering", "interests", "hobbies",
@@ -223,6 +237,60 @@ def _extract_name_from_mixed_line(line: str) -> Optional[str]:
     return None
 
 
+_HEADLINE_ROLE_TOKENS = _ROLE_OR_DEGREE_KEYWORDS | {
+    "senior", "junior", "lead", "principal", "staff", "associate", "analyst",
+    "scientist", "architect", "manager", "consultant", "specialist", "coordinator",
+    "researcher", "fellow", "ml", "ai", "nlp", "backend", "frontend", "fullstack",
+    "full-stack", "devops", "cloud", "software", "data", "product", "ui", "ux",
+}
+
+
+def _extract_name_with_role_delimiter(line: str) -> Optional[str]:
+    """
+    Extracts a leading candidate name from header taglines like 'Ananya Nair | ML & NLP Engineer'
+    or 'Alex Mercer — Senior Backend Engineer', while rejecting role-only or school headers.
+    """
+    segments = [s.strip() for s in re.split(r"\s*(?:\||•|·|—|–|\s-\s)\s*", line) if s.strip()]
+    if len(segments) < 2:
+        return None
+
+    head = segments[0]
+    if any(ch in head for ch in ("@", "/", "\\", ",")) or any(ch.isdigit() for ch in head):
+        return None
+    if _is_non_name_line(head):
+        return None
+    head_tokens = set(re.findall(r"\b[a-zA-Z]+\b", head.lower()))
+    if head_tokens & {"corp", "corporation", "inc", "llc", "ltd", "labs", "solutions", "services", "enterprises", "group", "systems"}:
+        return None
+
+    head_cleaned = normalize_whitespace_name(head)
+    words = head_cleaned.split()
+    if not (2 <= len(words) <= 4):
+        return None
+    if not validate_full_name(head_cleaned).is_valid:
+        return None
+
+    # Trailing segments must look like a role/headline tagline or contact metadata
+    trailing = " ".join(segments[1:]).lower()
+    trailing_tokens = set(re.findall(r"[a-zA-Z.-]+", trailing))
+    has_headline_or_contact = bool(
+        (trailing_tokens & _HEADLINE_ROLE_TOKENS)
+        or "@" in trailing
+        or "linkedin.com/" in trailing
+        or "github.com/" in trailing
+        or re.search(r"\d{3,}", trailing)
+    )
+    if not has_headline_or_contact:
+        return None
+
+    # Guard against two-part section or skill lists (e.g. 'Skills | Python')
+    head_skills = extract_skills(head_cleaned)
+    if any(bool(v) for v in head_skills.values()):
+        return None
+
+    return _normalize_person_name_case(head_cleaned)
+
+
 def _extract_name(header: str) -> Optional[str]:
     """
     Extracts candidate name from header lines by avoiding section titles, institutions,
@@ -234,6 +302,9 @@ def _extract_name(header: str) -> Optional[str]:
         lower = line.lower()
         if lower.rstrip(":") in _SECTION_HEADER_WORDS:
             break  # Do not scan past top profile header into section bodies
+        delimited_name = _extract_name_with_role_delimiter(line)
+        if delimited_name:
+            return delimited_name
         if _is_non_name_line(line) and "@" not in line and not any(ch.isdigit() for ch in line):
             continue
         if (

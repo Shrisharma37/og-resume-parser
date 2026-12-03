@@ -54,6 +54,7 @@ _GENERIC_TITLES: Set[str] = {
     "project",
     "projects",
     "key projects",
+    "key initiatives",
     "academic projects",
     "personal projects",
     "selected projects",

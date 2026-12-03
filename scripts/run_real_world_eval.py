@@ -50,6 +50,11 @@ _HEDGE_RE = re.compile(r"\b[a-z0-9.+#/-]+-related\b|\bfamiliar\s+with\b", re.IGN
 _LABEL_C_RE = re.compile(r"\b(?:project|section|grade|part|track|tier|option)\s+c\b", re.IGNORECASE)
 
 # Contextual activity evidence patterns matching Niyukti's semantic skill inference scope
+_API_DEV_SEMANTIC_RE = re.compile(
+    r"\b(?:backed\s+by|powered\s+by|served\s+(?:by|via)|built|created|developed|implemented|designed|exposed|architected)\b"
+    r"[^.;\n]{0,40}\b(?:(?:rest(?:ful)?|http|web|backend)\s+|[a-z0-9.+#-]+\s+)?apis?\b",
+    re.IGNORECASE,
+)
 _CONTEXTUAL_SUPPORT_CUES: Dict[str, Tuple[str, ...]] = {
     "api development": ("endpoint", "rest api", "restful", "api service", "api gateway", "graphql api", "webhook"),
     "authentication": ("authentication", "login", "signup", "sign-up", "role-based access", "rbac", "oauth", "jwt", "session auth"),
@@ -462,6 +467,8 @@ def _snippet_supports_skill(
         cues = _CONTEXTUAL_SUPPORT_CUES.get(canon_key, ())
         if any(cue in low_snip for cue in cues):
             return True, "semantic_activity_support"
+        if canon_key == "api development" and _API_DEV_SEMANTIC_RE.search(snippet):
+            return True, "semantic_activity_support"
 
     return False, "snippet_does_not_support_skill"
 
@@ -479,6 +486,15 @@ def _snippet_supports_scalar_value(field_path: str, extracted_value: Any, snippe
         if ext_d and ext_d in snip_d or (len(ext_d) >= 10 and ext_d[-10:] in snip_d):
             return True, "phone_supported"
         return False, "phone_not_in_evidence"
+
+    # URL scheme/www normalization equivalence (preserving domain + path requirement)
+    if field_path.endswith("_url") or re.match(r"^https?://", str(extracted_value).strip(), re.IGNORECASE):
+        raw_val_url = str(extracted_value).strip().lower().rstrip("/")
+        bare_val_url = re.sub(r"^https?://(?:www\.)?", "", raw_val_url)
+        raw_snip_norm = _norm_lower(snippet)
+        if raw_val_url and (raw_val_url in raw_snip_norm or (bare_val_url and bare_val_url in raw_snip_norm)):
+            return True, "url_in_evidence"
+        return False, "url_not_supported_by_evidence"
 
     norm_val = _norm_alpha(str(extracted_value))
     norm_snip = _norm_alpha(snippet)

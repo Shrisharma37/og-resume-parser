@@ -39,9 +39,10 @@ ALLOWED_STRICT_CASES: Dict[str, Set[str]] = {
     "drf": {"DRF", "drf"},
     "rag": {"RAG", "rag"},
     "llm": {"LLM", "llm"},
+    "excel": {"Excel", "EXCEL"},
 }
 
-STRICT_IN_PROSE_ONLY: Set[str] = {"sql", "aws", "gcp", "tf", "drf", "rag", "llm"}
+STRICT_IN_PROSE_ONLY: Set[str] = {"sql", "aws", "gcp", "tf", "drf", "rag", "llm", "excel"}
 ALWAYS_STRICT_TOKENS: Set[str] = {"c", "r", "go", "ai", "ml", "cv", "nlp"}
 
 # Aspirational / learning phrases where mentioned technologies are NOT acquired skills
@@ -105,6 +106,11 @@ SEMANTIC_CAPABILITY_RULES: List[Tuple[str, str, List[re.Pattern[str]]]] = [
                 r"(?:a\s+|an\s+|the\s+)?(?:rest(?:ful)?\s+apis?|http\s+apis?|web\s+apis?|backend\s+apis?)\b",
                 re.IGNORECASE,
             ),
+            re.compile(
+                r"\b(?:backed\s+by|powered\s+by|served\s+(?:by|via)|exposing)\s+"
+                r"(?:[a-z0-9.+#-]+\s+){1,2}(?:(?:rest(?:ful)?|http|web|backend)\s+)?apis?\b",
+                re.IGNORECASE,
+            ),
             re.compile(r"\b(?:rest(?:ful)?\s+api\s+endpoints?|api\s+endpoints?)\b", re.IGNORECASE),
         ],
     ),
@@ -138,7 +144,7 @@ SEMANTIC_CAPABILITY_RULES: List[Tuple[str, str, List[re.Pattern[str]]]] = [
         "testing_qa",
         [
             re.compile(
-                r"\b(?:wrote|built|implemented|added|created)\s+(?:[a-z]+\s+){0,2}unit\s+tests?\b",
+                r"\b(?:wrote|built|implemented|added|created|automated|maintained)\b[^.;\n]{0,65}\bunit\s+tests?\b",
                 re.IGNORECASE,
             ),
         ],
@@ -157,13 +163,14 @@ SEMANTIC_CAPABILITY_RULES: List[Tuple[str, str, List[re.Pattern[str]]]] = [
 
 # Company names or titles that contain ambiguous tech keywords (e.g. "Go Corp", "Go Inc")
 AMBIGUOUS_COMPANY_RE = re.compile(
-    r"\b(?:Go|Docker|Git|Rust|Ruby|Spring)\s+(?:Corp(?:oration)?|Inc(?:\.|\b)|LLC|Ltd|Company|Technologies|Solutions|Group|Labs|Enterprises)\b",
+    r"\b(?:Go|Docker|Git|Rust|Ruby|Spring|Excel)\s+(?:Corp(?:oration)?|Inc(?:\.|\b)|LLC|Ltd|Company|Technologies|Solutions|Group|Labs|Enterprises)\b",
     re.IGNORECASE,
 )
 
-# Ordinary English verb / preposition usage for "go"
+# Ordinary English verb / preposition usage for "go" and "excel"
 AMBIGUOUS_GO_VERB_RE = re.compile(
-    r"\b(?:go\s+(?:to|for|with|into|through|live|ahead|beyond)|to\s+go|on\s+the\s+go|make\s+go|let'?s\s+go)\b",
+    r"\b(?:go\s+(?:to|for|with|into|through|live|ahead|beyond)|to\s+go|on\s+the\s+go|make\s+go|let'?s\s+go|"
+    r"(?:to|will|can|should|must)\s+excel|excel\s+(?:at|in|as|beyond|with))\b",
     re.IGNORECASE,
 )
 
@@ -171,7 +178,15 @@ AMBIGUOUS_GO_VERB_RE = re.compile(
 TECH_PREFIX_RE = re.compile(
     r"^(?:languages|programming\s+languages|frameworks|libraries|tools|technologies|"
     r"tech\s+stack|environment|databases|cloud|devops|machine\s+learning|ai\s*/\s*ml|"
-    r"deep\s+learning|data\s+science|frontend|backend|platforms|core\s+competencies)\s*[:\-–|]",
+    r"deep\s+learning|data\s+science|frontend|backend|platforms|core\s+competencies|technical)\s*[:\-–|]",
+    re.IGNORECASE,
+)
+
+# Explicit non-technical / interpersonal subsection prefixes inside a SKILLS block
+_NON_TECH_SKILL_PREFIX_RE = re.compile(
+    r"^(?:soft|interpersonal|behavioral|behavioural|non[- ]?technical|"
+    r"leadership(?:\s*(?:&|and)\s*soft)?|communication|personal)\s+"
+    r"(?:skills?|competencies|traits|strengths)\s*[:\-–|]",
     re.IGNORECASE,
 )
 
@@ -338,6 +353,8 @@ def extract_skills_with_evidence(
     for line_idx, raw_line in enumerate(lines):
         line = raw_line.strip()
         if not line:
+            continue
+        if (source_section or "").lower() in ("skills", "technical_skills") and _NON_TECH_SKILL_PREFIX_RE.match(line):
             continue
 
         clean_line = sanitized_lines[line_idx] if line_idx < len(sanitized_lines) else ""

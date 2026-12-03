@@ -2,7 +2,7 @@
   "benchmark_scope": "synthetic_framework_validation",
   "warning": "SYNTHETIC FRAMEWORK VALIDATION ONLY — Do not interpret synthetic scores as real-world parsing accuracy.",
   "mode": "local_fast",
-  "generated_at": "2026-12-03T15:24:36.352121+00:00",
+  "generated_at": "2026-12-03T15:47:57.865029+00:00",
   "tesseract_available": false,
   "counts": {
     "total_resumes": 10,
@@ -17,8 +17,8 @@
     "overall_parsing_success_rate": 0.8,
     "non_ocr_parsing_success_rate": 1.0,
     "name_extraction_accuracy": {
-      "accuracy": 0.875,
-      "correct": 7,
+      "accuracy": 1.0,
+      "correct": 8,
       "total_expected": 8
     },
     "email_extraction_accuracy": {
@@ -27,8 +27,8 @@
       "total_expected": 8
     },
     "phone_extraction_accuracy": {
-      "accuracy": 0.8571,
-      "correct": 6,
+      "accuracy": 1.0,
+      "correct": 7,
       "total_expected": 7
     },
     "education": {
@@ -49,24 +49,24 @@
     },
     "projects": {
       "precision": 1.0,
-      "recall": 0.9,
-      "f1": 0.9474,
-      "tp": 9,
+      "recall": 1.0,
+      "f1": 1.0,
+      "tp": 10,
       "fp": 0,
-      "fn": 1
+      "fn": 0
     },
     "skills": {
-      "precision": 0.9322,
-      "recall": 0.9483,
-      "f1": 0.9402,
-      "tp": 55,
-      "fp": 4,
-      "fn": 3
+      "precision": 0.9667,
+      "recall": 1.0,
+      "f1": 0.9831,
+      "tp": 58,
+      "fp": 2,
+      "fn": 0
     },
     "unsupported_skill_extraction_rate": {
-      "rate": 0.0339,
+      "rate": 0.0333,
       "unsupported_extracted_skills": 2,
-      "total_extracted_skills": 59
+      "total_extracted_skills": 60
     },
     "forbidden_skill_leakage_rate": {
       "rate": 0.0,
@@ -76,13 +76,13 @@
       "excluded_ocr_unavailable_traps": 2
     },
     "evidence_grounding": {
-      "traceability_accuracy": 0.9509,
-      "semantic_support_accuracy": 0.9509,
-      "combined_grounding_accuracy": 0.9509,
-      "traceable_count": 155,
-      "semantic_support_count": 155,
-      "grounded_count": 155,
-      "total_checks": 163
+      "traceability_accuracy": 1.0,
+      "semantic_support_accuracy": 1.0,
+      "combined_grounding_accuracy": 1.0,
+      "traceable_count": 168,
+      "semantic_support_count": 168,
+      "grounded_count": 168,
+      "total_checks": 168
     },
     "missing_info_abstention": {
       "correctly_abstained_absent_units": 5,
@@ -111,7 +111,7 @@
       "parse_outcome": "success",
       "ocr_status": "not_required",
       "error_message": null,
-      "latency_ms": 70.75,
+      "latency_ms": 71.44,
       "ai_telemetry": {
         "ai_client_available": false,
         "planned_repair_targets": 0,
@@ -145,10 +145,10 @@
           "sample_id": "syn_01_single_col_backend",
           "field": "profile.phone",
           "expected": "+1-555-0141",
-          "extracted": null,
-          "status": "incorrect",
-          "error_category": "missed_field",
-          "evidence": ""
+          "extracted": "+1-555-0141",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "ohan.verma@example.com | +1-555-0141 | Austin, TX https://lin"
         },
         {
           "sample_id": "syn_01_single_col_backend",
@@ -219,15 +219,6 @@
           "status": "incorrect",
           "error_category": "skill_mismatch_or_unsupported",
           "evidence": "missed=[], extra=['REST API'], unsupported=['REST API:ungrounded_or_unexpected_skill']"
-        },
-        {
-          "sample_id": "syn_01_single_col_backend",
-          "field": "evidence.projects[0].title",
-          "expected": "traceable + semantically supportive snippet",
-          "extracted": "<empty>",
-          "status": "incorrect",
-          "error_category": "evidence_empty_evidence_snippet",
-          "evidence": "traceable=False, semantic=False"
         }
       ],
       "entity_metrics": {
@@ -296,13 +287,13 @@
         "rate": 0.0
       },
       "evidence_grounding": {
-        "total_checks": 28,
-        "traceable_count": 27,
-        "semantic_support_count": 27,
-        "grounded_count": 27,
-        "traceability_accuracy": 0.9643,
-        "semantic_support_accuracy": 0.9643,
-        "grounding_accuracy": 0.9643,
+        "total_checks": 29,
+        "traceable_count": 29,
+        "semantic_support_count": 29,
+        "grounded_count": 29,
+        "traceability_accuracy": 1.0,
+        "semantic_support_accuracy": 1.0,
+        "grounding_accuracy": 1.0,
         "checks": [
           {
             "target": "profile.full_name",
@@ -317,6 +308,15 @@
             "target": "profile.email",
             "value": "rohan.verma@example.com",
             "snippet": "Rohan Verma rohan.verma@example.com | +1-555-0141 | Austin,",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "profile.phone",
+            "value": "+1-555-0141",
+            "snippet": "ohan.verma@example.com | +1-555-0141 | Austin, TX https://lin",
             "traceable": true,
             "semantically_supports": true,
             "grounded": true,
@@ -397,11 +397,11 @@
           {
             "target": "projects[0].title",
             "value": "LedgerFlow — Transaction Audit Engine",
-            "snippet": "",
-            "traceable": false,
-            "semantically_supports": false,
-            "grounded": false,
-            "reason": "empty_evidence_snippet"
+            "snippet": "LedgerFlow · Transaction Audit Engine",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
           },
           {
             "target": "skills.Docker",
@@ -573,7 +573,7 @@
       "parse_outcome": "success",
       "ocr_status": "not_required",
       "error_message": null,
-      "latency_ms": 28.73,
+      "latency_ms": 26.74,
       "ai_telemetry": {
         "ai_client_available": false,
         "planned_repair_targets": 0,
@@ -589,10 +589,10 @@
           "sample_id": "syn_02_two_column_ml",
           "field": "profile.full_name",
           "expected": "Ananya Nair",
-          "extracted": null,
-          "status": "incorrect",
-          "error_category": "missed_field",
-          "evidence": ""
+          "extracted": "Ananya Nair",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "Ananya Nair | ML & NLP Engineer anan"
         },
         {
           "sample_id": "syn_02_two_column_ml",
@@ -687,42 +687,6 @@
           "status": "correct",
           "error_category": null,
           "evidence": "All 10 skills verified with grounded evidence."
-        },
-        {
-          "sample_id": "syn_02_two_column_ml",
-          "field": "evidence.profile.linkedin_url",
-          "expected": "traceable + semantically supportive snippet",
-          "extracted": "<empty>",
-          "status": "incorrect",
-          "error_category": "evidence_empty_evidence_snippet",
-          "evidence": "traceable=False, semantic=False"
-        },
-        {
-          "sample_id": "syn_02_two_column_ml",
-          "field": "evidence.profile.github_url",
-          "expected": "traceable + semantically supportive snippet",
-          "extracted": "<empty>",
-          "status": "incorrect",
-          "error_category": "evidence_empty_evidence_snippet",
-          "evidence": "traceable=False, semantic=False"
-        },
-        {
-          "sample_id": "syn_02_two_column_ml",
-          "field": "evidence.projects[0].title",
-          "expected": "traceable + semantically supportive snippet",
-          "extracted": "<empty>",
-          "status": "incorrect",
-          "error_category": "evidence_empty_evidence_snippet",
-          "evidence": "traceable=False, semantic=False"
-        },
-        {
-          "sample_id": "syn_02_two_column_ml",
-          "field": "evidence.projects[1].title",
-          "expected": "traceable + semantically supportive snippet",
-          "extracted": "<empty>",
-          "status": "incorrect",
-          "error_category": "evidence_empty_evidence_snippet",
-          "evidence": "traceable=False, semantic=False"
         }
       ],
       "entity_metrics": {
@@ -782,14 +746,23 @@
         "rate": 0.0
       },
       "evidence_grounding": {
-        "total_checks": 28,
-        "traceable_count": 24,
-        "semantic_support_count": 24,
-        "grounded_count": 24,
-        "traceability_accuracy": 0.8571,
-        "semantic_support_accuracy": 0.8571,
-        "grounding_accuracy": 0.8571,
+        "total_checks": 29,
+        "traceable_count": 29,
+        "semantic_support_count": 29,
+        "grounded_count": 29,
+        "traceability_accuracy": 1.0,
+        "semantic_support_accuracy": 1.0,
+        "grounding_accuracy": 1.0,
         "checks": [
+          {
+            "target": "profile.full_name",
+            "value": "Ananya Nair",
+            "snippet": "Ananya Nair | ML & NLP Engineer anan",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
           {
             "target": "profile.email",
             "value": "ananya.nair@example.org",
@@ -811,20 +784,20 @@
           {
             "target": "profile.linkedin_url",
             "value": "https://linkedin.com/in/ananya-nair-ml",
-            "snippet": "",
-            "traceable": false,
-            "semantically_supports": false,
-            "grounded": false,
-            "reason": "empty_evidence_snippet"
+            "snippet": "Docker, Git, ChromaDB | linkedin.com/in/ananya-nair-ml | github.com/ananyanairm",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
           },
           {
             "target": "profile.github_url",
             "value": "https://github.com/ananyanairml",
-            "snippet": "",
-            "traceable": false,
-            "semantically_supports": false,
-            "grounded": false,
-            "reason": "empty_evidence_snippet"
+            "snippet": ".com/in/ananya-nair-ml | github.com/ananyanairml EXPERIENCE VectorMind Re",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
           },
           {
             "target": "education[0].institution",
@@ -865,20 +838,20 @@
           {
             "target": "projects[0].title",
             "value": "DocSearch — Hybrid Retrieval Assistant",
-            "snippet": "",
-            "traceable": false,
-            "semantically_supports": false,
-            "grounded": false,
-            "reason": "empty_evidence_snippet"
+            "snippet": "DocSearch · Hybrid Retrieval Assistant",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
           },
           {
             "target": "projects[1].title",
             "value": "VisionLane — Real-Time Road Segmentation",
-            "snippet": "",
-            "traceable": false,
-            "semantically_supports": false,
-            "grounded": false,
-            "reason": "empty_evidence_snippet"
+            "snippet": "VisionLane · Real-Time Road Segmentation",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
           },
           {
             "target": "skills.ChromaDB",
@@ -1059,7 +1032,7 @@
       "parse_outcome": "success",
       "ocr_status": "not_required",
       "error_message": null,
-      "latency_ms": 54.51,
+      "latency_ms": 66.16,
       "ai_telemetry": {
         "ai_client_available": false,
         "planned_repair_targets": 0,
@@ -1151,6 +1124,7 @@
             "Unit Testing"
           ],
           "extracted": [
+            "API Development",
             "Docker",
             "Express.js",
             "Jest",
@@ -1159,29 +1133,12 @@
             "PostgreSQL",
             "React",
             "Tailwind CSS",
-            "TypeScript"
+            "TypeScript",
+            "Unit Testing"
           ],
-          "status": "incorrect",
-          "error_category": "skill_mismatch_or_unsupported",
-          "evidence": "missed=['API Development', 'Unit Testing'], extra=[], unsupported=[]"
-        },
-        {
-          "sample_id": "syn_03_docx_tables_fullstack",
-          "field": "evidence.profile.linkedin_url",
-          "expected": "traceable + semantically supportive snippet",
-          "extracted": "<empty>",
-          "status": "incorrect",
-          "error_category": "evidence_empty_evidence_snippet",
-          "evidence": "traceable=False, semantic=False"
-        },
-        {
-          "sample_id": "syn_03_docx_tables_fullstack",
-          "field": "evidence.profile.github_url",
-          "expected": "traceable + semantically supportive snippet",
-          "extracted": "<empty>",
-          "status": "incorrect",
-          "error_category": "evidence_empty_evidence_snippet",
-          "evidence": "traceable=False, semantic=False"
+          "status": "correct",
+          "error_category": null,
+          "evidence": "All 11 skills verified with grounded evidence."
         }
       ],
       "entity_metrics": {
@@ -1208,10 +1165,11 @@
         }
       },
       "skill_metrics": {
-        "tp": 9,
+        "tp": 11,
         "fp": 0,
-        "fn": 2,
+        "fn": 0,
         "matched": [
+          "API Development",
           "Docker",
           "Express.js",
           "Jest",
@@ -1220,20 +1178,18 @@
           "PostgreSQL",
           "React",
           "Tailwind CSS",
-          "TypeScript"
-        ],
-        "false_positives": [],
-        "missed": [
-          "API Development",
+          "TypeScript",
           "Unit Testing"
         ],
+        "false_positives": [],
+        "missed": [],
         "non_technical_expected": 0,
         "non_technical_matched_in_skills": []
       },
       "unsupported_skill_extraction": {
         "unsupported_skills": [],
         "count": 0,
-        "extracted_count": 9,
+        "extracted_count": 11,
         "rate": 0.0
       },
       "forbidden_skill_leakage": {
@@ -1243,13 +1199,13 @@
         "rate": 0.0
       },
       "evidence_grounding": {
-        "total_checks": 26,
-        "traceable_count": 24,
-        "semantic_support_count": 24,
-        "grounded_count": 24,
-        "traceability_accuracy": 0.9231,
-        "semantic_support_accuracy": 0.9231,
-        "grounding_accuracy": 0.9231,
+        "total_checks": 28,
+        "traceable_count": 28,
+        "semantic_support_count": 28,
+        "grounded_count": 28,
+        "traceability_accuracy": 1.0,
+        "semantic_support_accuracy": 1.0,
+        "grounding_accuracy": 1.0,
         "checks": [
           {
             "target": "profile.full_name",
@@ -1290,20 +1246,20 @@
           {
             "target": "profile.linkedin_url",
             "value": "https://linkedin.com/in/kirankulkarni",
-            "snippet": "",
-            "traceable": false,
-            "semantically_supports": false,
-            "grounded": false,
-            "reason": "empty_evidence_snippet"
+            "snippet": ") 018-2233 • Seattle, WA linkedin.com/in/kirankulkarni | github.com/kirankulkar",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
           },
           {
             "target": "profile.github_url",
             "value": "https://github.com/kirankulkarni",
-            "snippet": "",
-            "traceable": false,
-            "semantically_supports": false,
-            "grounded": false,
-            "reason": "empty_evidence_snippet"
+            "snippet": "n.com/in/kirankulkarni | github.com/kirankulkarni EDUCATION Institution |",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
           },
           {
             "target": "education[0].institution",
@@ -1423,6 +1379,15 @@
             "reason": "grounded"
           },
           {
+            "target": "projects[0].API Development",
+            "value": "API Development",
+            "snippet": "Built live alerting views in Next.js backed by Express.js APIs.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
             "target": "projects[0].Express.js",
             "value": "Express.js",
             "snippet": "Built live alerting views in Next.js backed by Express.js APIs.",
@@ -1484,6 +1449,15 @@
             "semantically_supports": true,
             "grounded": true,
             "reason": "grounded"
+          },
+          {
+            "target": "experience[0].Unit Testing",
+            "value": "Unit Testing",
+            "snippet": "Added database migrations in PostgreSQL and unit tests with Jest.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
           }
         ]
       },
@@ -1502,7 +1476,7 @@
       "parse_outcome": "success",
       "ocr_status": "not_required",
       "error_message": null,
-      "latency_ms": 46.88,
+      "latency_ms": 44.38,
       "ai_telemetry": {
         "ai_client_available": false,
         "planned_repair_targets": 0,
@@ -1628,15 +1602,6 @@
           "status": "correct",
           "error_category": null,
           "evidence": "All 7 skills verified with grounded evidence."
-        },
-        {
-          "sample_id": "syn_04_glued_header_unicode",
-          "field": "evidence.projects[0].title",
-          "expected": "traceable + semantically supportive snippet",
-          "extracted": "<empty>",
-          "status": "incorrect",
-          "error_category": "evidence_empty_evidence_snippet",
-          "evidence": "traceable=False, semantic=False"
         }
       ],
       "entity_metrics": {
@@ -1694,12 +1659,12 @@
       },
       "evidence_grounding": {
         "total_checks": 25,
-        "traceable_count": 24,
-        "semantic_support_count": 24,
-        "grounded_count": 24,
-        "traceability_accuracy": 0.96,
-        "semantic_support_accuracy": 0.96,
-        "grounding_accuracy": 0.96,
+        "traceable_count": 25,
+        "semantic_support_count": 25,
+        "grounded_count": 25,
+        "traceability_accuracy": 1.0,
+        "semantic_support_accuracy": 1.0,
+        "grounding_accuracy": 1.0,
         "checks": [
           {
             "target": "profile.full_name",
@@ -1803,11 +1768,11 @@
           {
             "target": "projects[0].title",
             "value": "Python Utility — Log Rotation Runner",
-            "snippet": "",
-            "traceable": false,
-            "semantically_supports": false,
-            "grounded": false,
-            "reason": "empty_evidence_snippet"
+            "snippet": "Python Utility · Log Rotation Runner",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
           },
           {
             "target": "projects[1].title",
@@ -1943,7 +1908,7 @@
       "parse_outcome": "success",
       "ocr_status": "not_required",
       "error_message": null,
-      "latency_ms": 15.53,
+      "latency_ms": 15.58,
       "ai_telemetry": {
         "ai_client_available": false,
         "planned_repair_targets": 0,
@@ -2147,7 +2112,7 @@
       "parse_outcome": "success",
       "ocr_status": "not_required",
       "error_message": null,
-      "latency_ms": 46.19,
+      "latency_ms": 48.9,
       "ai_telemetry": {
         "ai_client_available": false,
         "planned_repair_targets": 0,
@@ -2429,7 +2394,7 @@
       "parse_outcome": "success",
       "ocr_status": "not_required",
       "error_message": null,
-      "latency_ms": 35.87,
+      "latency_ms": 42.18,
       "ai_telemetry": {
         "ai_client_available": false,
         "planned_repair_targets": 0,
@@ -2506,16 +2471,15 @@
             "Tableau"
           ],
           "extracted": [
-            "Agile",
+            "Excel",
             "Pandas",
             "Python",
             "SQL",
-            "Scrum",
             "Tableau"
           ],
-          "status": "incorrect",
-          "error_category": "skill_mismatch_or_unsupported",
-          "evidence": "missed=['Excel'], extra=['Agile', 'Scrum'], unsupported=[]"
+          "status": "correct",
+          "error_category": null,
+          "evidence": "All 5 skills verified with grounded evidence."
         }
       ],
       "entity_metrics": {
@@ -2542,29 +2506,25 @@
         }
       },
       "skill_metrics": {
-        "tp": 4,
-        "fp": 2,
-        "fn": 1,
+        "tp": 5,
+        "fp": 0,
+        "fn": 0,
         "matched": [
+          "Excel",
           "Pandas",
           "Python",
           "SQL",
           "Tableau"
         ],
-        "false_positives": [
-          "Agile",
-          "Scrum"
-        ],
-        "missed": [
-          "Excel"
-        ],
+        "false_positives": [],
+        "missed": [],
         "non_technical_expected": 4,
         "non_technical_matched_in_skills": []
       },
       "unsupported_skill_extraction": {
         "unsupported_skills": [],
         "count": 0,
-        "extracted_count": 6,
+        "extracted_count": 5,
         "rate": 0.0
       },
       "forbidden_skill_leakage": {
@@ -2574,10 +2534,10 @@
         "rate": 0.0
       },
       "evidence_grounding": {
-        "total_checks": 19,
-        "traceable_count": 19,
-        "semantic_support_count": 19,
-        "grounded_count": 19,
+        "total_checks": 18,
+        "traceable_count": 18,
+        "semantic_support_count": 18,
+        "grounded_count": 18,
         "traceability_accuracy": 1.0,
         "semantic_support_accuracy": 1.0,
         "grounding_accuracy": 1.0,
@@ -2655,9 +2615,9 @@
             "reason": "grounded"
           },
           {
-            "target": "skills.Agile",
-            "value": "Agile",
-            "snippet": "Leadership & Soft Skills: Stakeholder Management, Team Leadership, Agile Scrum, Public Speaking",
+            "target": "skills.Excel",
+            "value": "Excel",
+            "snippet": "Technical: Python, SQL, Pandas, Tableau, Excel",
             "traceable": true,
             "semantically_supports": true,
             "grounded": true,
@@ -2685,15 +2645,6 @@
             "target": "skills.SQL",
             "value": "SQL",
             "snippet": "Technical: Python, SQL, Pandas, Tableau, Excel",
-            "traceable": true,
-            "semantically_supports": true,
-            "grounded": true,
-            "reason": "grounded"
-          },
-          {
-            "target": "skills.Scrum",
-            "value": "Scrum",
-            "snippet": "Leadership & Soft Skills: Stakeholder Management, Team Leadership, Agile Scrum, Public Speaking",
             "traceable": true,
             "semantically_supports": true,
             "grounded": true,
@@ -2770,7 +2721,7 @@
       "parse_outcome": "success",
       "ocr_status": "not_required",
       "error_message": null,
-      "latency_ms": 45.7,
+      "latency_ms": 55.19,
       "ai_telemetry": {
         "ai_client_available": false,
         "planned_repair_targets": 0,
@@ -2831,10 +2782,10 @@
           "sample_id": "syn_08_docx_nonstandard_headers",
           "field": "projects[0]",
           "expected": "Invoice Reconciliation Tool",
-          "extracted": null,
-          "status": "incorrect",
-          "error_category": "missed_entity",
-          "evidence": ""
+          "extracted": "Invoice Reconciliation Tool",
+          "status": "correct",
+          "error_category": null,
+          "evidence": "Invoice Reconciliation Tool\n• Designed REST endpoints in Java for automated ledger verification."
         },
         {
           "sample_id": "syn_08_docx_nonstandard_headers",
@@ -2876,11 +2827,11 @@
           "ext_count": 1
         },
         "projects": {
-          "tp": 0,
+          "tp": 1,
           "fp": 0,
-          "fn": 1,
+          "fn": 0,
           "gt_count": 1,
-          "ext_count": 0
+          "ext_count": 1
         }
       },
       "skill_metrics": {
@@ -2913,10 +2864,10 @@
         "rate": 0.0
       },
       "evidence_grounding": {
-        "total_checks": 17,
-        "traceable_count": 17,
-        "semantic_support_count": 17,
-        "grounded_count": 17,
+        "total_checks": 19,
+        "traceable_count": 19,
+        "semantic_support_count": 19,
+        "grounded_count": 19,
         "traceability_accuracy": 1.0,
         "semantic_support_accuracy": 1.0,
         "grounding_accuracy": 1.0,
@@ -2985,6 +2936,15 @@
             "reason": "grounded"
           },
           {
+            "target": "projects[0].title",
+            "value": "Invoice Reconciliation Tool",
+            "snippet": "ussions. KEY INITIATIVES Invoice Reconciliation Tool • Designed REST endpoint",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
             "target": "skills.Git",
             "value": "Git",
             "snippet": "Java, Spring Boot, MySQL, Git, REST API",
@@ -3030,8 +2990,26 @@
             "reason": "grounded"
           },
           {
-            "target": "experience[0].API Development",
+            "target": "projects[0].API Development",
             "value": "API Development",
+            "snippet": "Designed REST endpoints in Java for automated ledger verification.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[0].Java",
+            "value": "Java",
+            "snippet": "Designed REST endpoints in Java for automated ledger verification.",
+            "traceable": true,
+            "semantically_supports": true,
+            "grounded": true,
+            "reason": "grounded"
+          },
+          {
+            "target": "projects[0].REST API",
+            "value": "REST API",
             "snippet": "Designed REST endpoints in Java for automated ledger verification.",
             "traceable": true,
             "semantically_supports": true,
@@ -3051,15 +3029,6 @@
             "target": "experience[0].MySQL",
             "value": "MySQL",
             "snippet": "Built backend billing services in Java and Spring Boot backed by MySQL.",
-            "traceable": true,
-            "semantically_supports": true,
-            "grounded": true,
-            "reason": "grounded"
-          },
-          {
-            "target": "experience[0].REST API",
-            "value": "REST API",
-            "snippet": "Designed REST endpoints in Java for automated ledger verification.",
             "traceable": true,
             "semantically_supports": true,
             "grounded": true,
@@ -3091,7 +3060,7 @@
       "parse_outcome": "ocr_unavailable",
       "ocr_status": "ocr_unavailable",
       "error_message": "The uploaded document contains no readable text.",
-      "latency_ms": 652.93,
+      "latency_ms": 1021.97,
       "ai_telemetry": {
         "ai_client_available": false,
         "planned_repair_targets": 0,
@@ -3161,7 +3130,7 @@
       "parse_outcome": "ocr_unavailable",
       "ocr_status": "ocr_unavailable",
       "error_message": "The uploaded document contains no readable text.",
-      "latency_ms": 714.05,
+      "latency_ms": 760.62,
       "ai_telemetry": {
         "ai_client_available": false,
         "planned_repair_targets": 0,

@@ -18,6 +18,11 @@ from pydantic import BaseModel, EmailStr, Field, HttpUrl, TypeAdapter, Validatio
 from src.adapters.legacy_resume_adapter import LegacyResumeAdapter
 from src.domain_models import CanonicalResume
 from src.parsers.date_parser import _iso_to_comparable_bounds, validate_date_sequence, validate_date_value
+from src.validation.profile_validator import (
+    validate_full_name,
+    validate_github_url,
+    validate_linkedin_url,
+)
 from src.schemas import (
     CURRENT_SCHEMA_VERSION,
     EducationItem,
@@ -234,7 +239,20 @@ def validate_fields(
     issues: List[ValidationIssue] = []
     profile = legacy.profile
 
-    # 1. Contact validation
+    # 1. Profile & Contact validation (single source of truth in profile_validator)
+    if profile.full_name is not None and str(profile.full_name).strip():
+        name_res = validate_full_name(profile.full_name)
+        if not name_res.is_valid:
+            issues.append(
+                ValidationIssue(
+                    layer="field",
+                    severity="error",
+                    field_path="profile.full_name",
+                    message=name_res.reason or f"Invalid candidate name '{profile.full_name}'",
+                    value=profile.full_name,
+                )
+            )
+
     if profile.email:
         try:
             _EMAIL_ADAPTER.validate_python(profile.email.strip())
@@ -263,44 +281,47 @@ def validate_fields(
                 )
             )
 
-    for url_field in ("linkedin_url", "github_url", "portfolio_url"):
-        val = getattr(profile, url_field, None)
-        if val:
-            url_str = str(val).strip()
-            normalized_url = url_str if url_str.startswith(("http://", "https://")) else f"https://{url_str}"
-            try:
-                _URL_ADAPTER.validate_python(normalized_url)
-            except ValidationError:
-                issues.append(
-                    ValidationIssue(
-                        layer="field",
-                        severity="error",
-                        field_path=f"profile.{url_field}",
-                        message=f"Invalid URL format '{url_str}'",
-                        value=url_str,
-                    )
+    if profile.linkedin_url:
+        li_res = validate_linkedin_url(profile.linkedin_url)
+        if not li_res.is_valid:
+            issues.append(
+                ValidationIssue(
+                    layer="field",
+                    severity="error",
+                    field_path="profile.linkedin_url",
+                    message=li_res.reason or f"Invalid LinkedIn profile URL '{profile.linkedin_url}'",
+                    value=profile.linkedin_url,
                 )
-                continue
-            if url_field == "linkedin_url" and "linkedin.com" not in normalized_url.lower():
-                issues.append(
-                    ValidationIssue(
-                        layer="field",
-                        severity="warning",
-                        field_path="profile.linkedin_url",
-                        message="URL does not appear to be a LinkedIn URL",
-                        value=url_str,
-                    )
+            )
+
+    if profile.github_url:
+        gh_res = validate_github_url(profile.github_url)
+        if not gh_res.is_valid:
+            issues.append(
+                ValidationIssue(
+                    layer="field",
+                    severity="error",
+                    field_path="profile.github_url",
+                    message=gh_res.reason or f"Invalid GitHub profile URL '{profile.github_url}'",
+                    value=profile.github_url,
                 )
-            if url_field == "github_url" and "github.com" not in normalized_url.lower():
-                issues.append(
-                    ValidationIssue(
-                        layer="field",
-                        severity="warning",
-                        field_path="profile.github_url",
-                        message="URL does not appear to be a GitHub URL",
-                        value=url_str,
-                    )
+            )
+
+    if profile.portfolio_url:
+        url_str = str(profile.portfolio_url).strip()
+        normalized_url = url_str if url_str.startswith(("http://", "https://")) else f"https://{url_str}"
+        try:
+            _URL_ADAPTER.validate_python(normalized_url)
+        except ValidationError:
+            issues.append(
+                ValidationIssue(
+                    layer="field",
+                    severity="error",
+                    field_path="profile.portfolio_url",
+                    message=f"Invalid URL format '{url_str}'",
+                    value=url_str,
                 )
+            )
 
     # 2. Education field-level checks
     current_year = datetime.date.today().year
@@ -648,9 +669,18 @@ def validate_semantic(
         for tech in proj.technologies:
             t_low = tech.strip().lower()
             if len(t_low) >= 4 and t_low not in proj_blob:
+                # Allow verified project technology_evidence anchored in project text
+                tech_evs = (getattr(proj, "technology_evidence", None) or {}).get(tech) or []
+                ev_hit = any(
+                    isinstance(ev, dict)
+                    and ev.get("text")
+                    and str(ev["text"]).strip().lower() in (f"{proj_blob} {(proj.source_evidence or '').lower()}")
+                    for ev in tech_evs
+                )
                 # Allow common normalized synonyms e.g. 'aws' vs 'amazon web services', 'js' vs 'javascript'
                 alias_hit = (
-                    (t_low == "retrieval-augmented generation" and "rag" in proj_blob)
+                    ev_hit
+                    or (t_low == "retrieval-augmented generation" and "rag" in proj_blob)
                     or (t_low == "large language models" and "llm" in proj_blob)
                     or (t_low == "natural language processing" and "nlp" in proj_blob)
                     or (t_low == "computer vision" and ("cv" in proj_blob or "opencv" in proj_blob))
@@ -763,7 +793,7 @@ def build_and_validate_provenance(
     warning_paths = {iss.field_path for iss in issues if iss.severity == "warning"}
 
     # Build AI-repaired field map from metadata.ai_repairs
-    ai_repaired_map: Dict[str, Tuple[Optional[str], Optional[float]]] = {}
+    ai_repaired_map: Dict[str, Tuple[Optional[str], Optional[float], bool]] = {}
     for repair_rec in legacy.metadata.ai_repairs or []:
         for acc in repair_rec.get("accepted_fields", []):
             e_type = acc.get("entity_type")
@@ -774,7 +804,11 @@ def build_and_validate_provenance(
             else:
                 base = "projects" if e_type == "project" else e_type
                 path = f"{base}[{e_idx}].{f_name}"
-            ai_repaired_map[path] = (acc.get("evidence"), acc.get("confidence"))
+            ai_repaired_map[path] = (
+                acc.get("evidence"),
+                acc.get("confidence"),
+                bool(acc.get("manual_review_required", False)),
+            )
 
     is_ocr_doc = bool(getattr(legacy.metadata, "ocr_applied", False))
     default_method: Literal["python_heuristic", "ocr_tesseract"] = (
@@ -784,11 +818,17 @@ def build_and_validate_provenance(
 
     records: List[FieldProvenance] = []
 
-    def _add(path: str, val: Any, section: str, base_conf: Optional[float] = None) -> None:
+    def _add(
+        path: str,
+        val: Any,
+        section: str,
+        base_conf: Optional[float] = None,
+        explicit_evidence: Optional[str] = None,
+    ) -> None:
         if val is None or (isinstance(val, str) and not val.strip()):
             return
         if path in ai_repaired_map:
-            ev_snip, ai_conf = ai_repaired_map[path]
+            ev_snip, ai_conf, manual_review_req = ai_repaired_map[path]
             strength = "exact" if (ev_snip and original_text and ev_snip.lower() in original_text.lower()) else (
                 "contextual" if ev_snip else "none"
             )
@@ -798,8 +838,12 @@ def build_and_validate_provenance(
                     if ev_snip.lower() in (p.get("original_text") or p.get("text") or "").lower():
                         page_num = p.get("page_number")
                         break
+            # Never treat high AI confidence alone as proof without exact/normalized text grounding
+            weak_grounding = strength not in ("exact", "normalized") or manual_review_req
             status: Literal["verified", "needs_review", "invalid", "unverified", "ai_repaired"] = (
-                "invalid" if path in error_paths else ("needs_review" if path in warning_paths else "ai_repaired")
+                "invalid"
+                if path in error_paths
+                else ("needs_review" if (path in warning_paths or weak_grounding) else "ai_repaired")
             )
             records.append(
                 FieldProvenance(
@@ -817,6 +861,11 @@ def build_and_validate_provenance(
             return
 
         snip, strength, page_num = _find_evidence_in_text(val, original_text, pages)
+        if strength == "none" and explicit_evidence:
+            ev_clean = str(explicit_evidence).strip()
+            if ev_clean and (not original_text or ev_clean.lower() in original_text.lower() or re.sub(r"\s+", " ", ev_clean.lower()) in re.sub(r"\s+", " ", original_text.lower())):
+                snip = ev_clean[:120]
+                strength = "contextual"
         if path in error_paths:
             status = "invalid"
         elif path in warning_paths:
@@ -848,20 +897,43 @@ def build_and_validate_provenance(
 
     edu_conf = confs.get("education")
     for idx, edu in enumerate(legacy.education):
-        _add(f"education[{idx}].institution", edu.institution, "education", edu_conf)
-        _add(f"education[{idx}].degree", edu.degree, "education", edu_conf)
-        _add(f"education[{idx}].grade_or_gpa", edu.grade_or_gpa, "education", edu_conf)
+        _add(f"education[{idx}].institution", edu.institution, "education", edu_conf, edu.source_evidence)
+        _add(f"education[{idx}].degree", edu.degree, "education", edu_conf, edu.source_evidence)
+        _add(f"education[{idx}].field_of_study", edu.field_of_study, "education", edu_conf, edu.source_evidence)
+        _add(f"education[{idx}].start_date", edu.start_date, "education", edu_conf, edu.source_evidence)
+        _add(f"education[{idx}].end_date", edu.end_date, "education", edu_conf, edu.source_evidence)
+        _add(f"education[{idx}].grade_or_gpa", edu.grade_or_gpa, "education", edu_conf, edu.source_evidence)
 
     exp_conf = confs.get("experience")
     for idx, exp in enumerate(legacy.experience):
-        _add(f"experience[{idx}].company", exp.company, "experience", exp_conf)
-        _add(f"experience[{idx}].role", exp.role, "experience", exp_conf)
-        _add(f"experience[{idx}].start_date", exp.start_date, "experience", exp_conf)
-        _add(f"experience[{idx}].end_date", exp.end_date, "experience", exp_conf)
+        _add(f"experience[{idx}].company", exp.company, "experience", exp_conf, exp.source_evidence)
+        _add(f"experience[{idx}].role", exp.role, "experience", exp_conf, exp.source_evidence)
+        _add(f"experience[{idx}].start_date", exp.start_date, "experience", exp_conf, exp.source_evidence)
+        _add(f"experience[{idx}].end_date", exp.end_date, "experience", exp_conf, exp.source_evidence)
+        _add(f"experience[{idx}].description", exp.description, "experience", exp_conf, exp.source_evidence)
 
     proj_conf = confs.get("projects")
     for idx, proj in enumerate(legacy.projects):
-        _add(f"projects[{idx}].title", proj.title or proj.name, "projects", proj_conf)
+        _add(f"projects[{idx}].title", proj.title or proj.name, "projects", proj_conf, proj.source_evidence)
+        _add(f"projects[{idx}].role", proj.role, "projects", proj_conf, proj.source_evidence)
+        _add(f"projects[{idx}].description", proj.description, "projects", proj_conf, proj.source_evidence)
+
+    skill_conf = confs.get("skills")
+    skill_ev_map = legacy.technical_skills.skill_evidence or {}
+    for s_idx, skill_name in enumerate(legacy.technical_skills.technologies):
+        _add(
+            f"technical_skills.technologies[{s_idx}]",
+            skill_name,
+            "skills",
+            skill_conf,
+            skill_ev_map.get(skill_name),
+        )
+
+    for c_idx, cert in enumerate(legacy.certifications):
+        _add(f"certifications[{c_idx}]", cert, "certifications")
+
+    for a_idx, ach in enumerate(legacy.achievements):
+        _add(f"achievements[{a_idx}]", ach, "achievements")
 
     return records
 
@@ -904,10 +976,14 @@ def _build_field_states_and_confidence(
             state = "AMBIGUOUS"
             score = 0.45
             reason = ambiguous_reason or "ambiguous mapping or missing scale"
-        elif path in warning_paths:
+        elif path in warning_paths or (prov_map.get(path) and prov_map[path].validation_status == "needs_review"):
             state = "NEEDS_REVIEW"
             score = 0.55
-            reason = "flagged for human review"
+            reason = (
+                "AI repair lacks exact source verification; flagged for manual review"
+                if (prov_map.get(path) and prov_map[path].extraction_method == "ai_repair")
+                else "flagged for human review"
+            )
         else:
             state = "VALID"
             prov = prov_map.get(path)
@@ -979,6 +1055,7 @@ def _build_field_states_and_confidence(
         else:
             _classify_field(f"experience[{idx}].start_date", exp.start_date, optional=True)
             _classify_field(f"experience[{idx}].end_date", exp.end_date, optional=True)
+        _classify_field(f"experience[{idx}].description", exp.description, optional=True)
 
     # 4. Project fields
     for idx, proj in enumerate(legacy.projects):
@@ -1135,6 +1212,21 @@ def validate_resume(
         pages=pages,
         section_confidences=section_confidences,
     )
+
+    # Anti-hallucination safeguard: high confidence alone never proves correctness for AI-repaired fields
+    existing_issue_paths = {iss.field_path for iss in all_issues}
+    for prov in provenance:
+        if prov.extraction_method == "ai_repair" and prov.validation_status == "needs_review" and prov.field_path not in existing_issue_paths:
+            all_issues.append(
+                ValidationIssue(
+                    layer="provenance",
+                    severity="warning",
+                    field_path=prov.field_path,
+                    message="AI-suggested field lacks exact source verification and requires manual review",
+                    value=prov.value,
+                )
+            )
+
     field_states, confidence_breakdown, semantic_report = _build_field_states_and_confidence(
         legacy, canonical, all_issues, provenance
     )

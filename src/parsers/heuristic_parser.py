@@ -14,6 +14,12 @@ from src.parsers.knowledge_base import load_knowledge_base
 from src.parsers.projects_parser import parse_projects as _parse_projects
 from src.parsers.skills_parser import extract_skills
 from src.schemas import EducationItem, Experience, Profile, Project
+from src.validation.profile_validator import (
+    normalize_whitespace_name,
+    validate_full_name,
+    validate_github_url,
+    validate_linkedin_url,
+)
 
 _KB = load_knowledge_base()
 _PROFILE_KB = _KB.get("profile_rules", {})
@@ -167,13 +173,24 @@ def _extract_name_from_mixed_line(line: str) -> Optional[str]:
     """
     Recovers a candidate name when PDF layout glues phone numbers, icons (#), or emails
     onto the name line (e.g., '+91 8878200488MOKSH GUPTA # mokshguptakatni@gmail.com').
+    Does NOT salvage obviously malformed single-token names like 'Harshit@123' or 'Rahul123'.
     """
+    # Only attempt unglueing if the line genuinely contains glued contact metadata
+    has_glued_contact = bool(
+        "@" in line
+        or "http" in line.lower()
+        or "www." in line.lower()
+        or re.search(r"(?:\+?\d{1,3}[-.\s]?)?\(?\d{3,5}\)?[-.\s]?\d{3,5}[-.\s]?\d{4,6}", line)
+    )
+    if not has_glued_contact:
+        return None
+
     stripped = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\S*", " ", line)
     stripped = re.sub(r"https?://\S+|www\.\S+", " ", stripped, flags=re.IGNORECASE)
     stripped = re.sub(r"(?:\+?\d{1,3}[-.\s]?)?\(?\d{2,5}\)?[-.\s]?\d{3,5}[-.\s]?\d{4,6}", " ", stripped)
     for seg in re.split(r"[#|•·/]", stripped):
-        cand = re.sub(r"[^A-Za-z.\s'-]", " ", seg).strip()
-        cand = re.sub(r"\s+", " ", cand)
+        # Strip leading/trailing glue symbols but preserve Unicode letters, spaces, hyphens, apostrophes
+        cand = normalize_whitespace_name(re.sub(r"^[^A-Za-z\u00C0-\u024F\u0900-\u097F]+|[^A-Za-z\u00C0-\u024F\u0900-\u097F]+$", "", seg))
         if not cand or len(cand) < 3 or len(cand) > 45:
             continue
         words = cand.split()
@@ -181,13 +198,17 @@ def _extract_name_from_mixed_line(line: str) -> Optional[str]:
             continue
         if _is_non_name_line(cand):
             continue
-        if all(re.fullmatch(r"[A-Za-z][A-Za-z.'-]*", w) for w in words):
+        if validate_full_name(cand).is_valid:
             return _normalize_person_name_case(cand)
     return None
 
 
 def _extract_name(header: str) -> Optional[str]:
-    """Extracts candidate name by avoiding generic header titles, role headlines, institutions, and contact lines."""
+    """
+    Extracts candidate name from header lines by avoiding section titles, institutions,
+    and contact lines, validating extracted candidates against strict Unicode name rules.
+    Returns None rather than guessing if no valid name candidate is present.
+    """
     lines = [line.strip() for line in header.splitlines() if line.strip()]
     for line in lines:
         lower = line.lower()
@@ -195,18 +216,18 @@ def _extract_name(header: str) -> Optional[str]:
             break  # Do not scan past top profile header into section bodies
         if _is_non_name_line(line) and "@" not in line and not any(ch.isdigit() for ch in line):
             continue
-        if "@" in line or "http" in lower or "www." in lower or "linkedin" in lower or "github" in lower or len(re.findall(r"\d", line)) > 2:
+        if "@" in line or "http" in lower or "www." in lower or "linkedin" in lower or "github" in lower or len(re.findall(r"\d", line)) >= 5:
             recovered = _extract_name_from_mixed_line(line)
             if recovered:
                 return recovered
             continue
         if _is_non_name_line(line):
             continue
-        if len(line) < 2 or len(line) > 50:
+        cleaned_line = normalize_whitespace_name(line)
+        if not cleaned_line or len(cleaned_line.split()) > 5:
             continue
-        if len(line.split()) > 5:
-            continue
-        return _normalize_person_name_case(line)
+        if validate_full_name(cleaned_line).is_valid:
+            return _normalize_person_name_case(cleaned_line)
 
     # Secondary pass across initial lines without hard section-word stop
     for line in lines[:8]:
@@ -266,36 +287,66 @@ def _extract_location(header: str) -> Optional[str]:
 
 
 def _classify_urls(raw_text: str) -> Tuple[Optional[str], Optional[str], Optional[str]]:
-    """Extracts and classifies LinkedIn, GitHub, and personal portfolio URLs cleanly."""
+    """
+    Extracts and classifies LinkedIn, GitHub personal profile, and portfolio URLs cleanly.
+    Supports URLs with or without https:// and ignores repository links or prose mentions.
+    """
     if not raw_text:
         return None, None, None
 
-    all_urls = [_clean_url(u) for u in re.findall(r"https?://[^\s,;)\]>\"']+", raw_text, re.I)]
-    valid_urls = [u for u in all_urls if u and not _is_excluded_url(u)]
+    http_urls = [_clean_url(u) for u in re.findall(r"https?://[^\s,;)\]>\"']+", raw_text, re.I)]
+    bare_social_urls = [
+        _clean_url(u)
+        for u in re.findall(
+            r"(?<![A-Za-z0-9.@/])(?:(?:www|[a-z]{2,3})\.)?(?:linkedin|github)\.com/[^\s,;)\]>\"']+",
+            raw_text,
+            re.I,
+        )
+    ]
+
+    candidates: List[str] = []
+    seen_cands = set()
+    for u in http_urls + bare_social_urls:
+        if u and not _is_excluded_url(u) and u not in seen_cands:
+            seen_cands.add(u)
+            candidates.append(u)
 
     linkedin_url: Optional[str] = None
     github_url: Optional[str] = None
     portfolio_url: Optional[str] = None
 
-    for u in valid_urls:
+    for u in candidates:
+        li_res = validate_linkedin_url(u)
+        if li_res.is_valid and li_res.normalized_value:
+            if not linkedin_url:
+                linkedin_url = li_res.normalized_value
+            continue
+
+        gh_res = validate_github_url(u)
+        if gh_res.is_valid and gh_res.normalized_value:
+            if not github_url:
+                github_url = gh_res.normalized_value
+            continue
+
         low = u.lower()
-        if "linkedin.com/" in low and not linkedin_url:
-            linkedin_url = u
-        elif "github.com/" in low and not github_url:
-            github_url = u
-        elif "linkedin.com" not in low and "github.com" not in low and not portfolio_url:
+        if "linkedin.com" not in low and "github.com" not in low and low.startswith(("http://", "https://")) and not portfolio_url:
             portfolio_url = u
 
-    # Normalize bare handles e.g. "LinkedIn: john-doe" if full URL wasn't present
+    # Normalize explicit bare handles e.g. "LinkedIn: john-doe" if full URL wasn't present
     if not linkedin_url or not github_url:
         for pat, template in _BARE_HANDLE_RULES:
             m = pat.search(raw_text)
             if m:
                 handle = m.group(1).strip().strip("/")
+                formatted = template.format(handle=handle)
                 if "linkedin" in template and not linkedin_url:
-                    linkedin_url = template.format(handle=handle)
+                    li_res = validate_linkedin_url(formatted)
+                    if li_res.is_valid:
+                        linkedin_url = li_res.normalized_value
                 elif "github" in template and not github_url:
-                    github_url = template.format(handle=handle)
+                    gh_res = validate_github_url(formatted)
+                    if gh_res.is_valid:
+                        github_url = gh_res.normalized_value
 
     return linkedin_url, github_url, portfolio_url
 

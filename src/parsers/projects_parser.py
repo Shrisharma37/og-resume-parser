@@ -15,7 +15,12 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.parsers.date_parser import extract_date_range, normalize_iso_date
 from src.parsers.knowledge_base import load_knowledge_base
-from src.parsers.skills_parser import extract_skills
+from src.parsers.skills_parser import (
+    ASPIRATIONAL_PATTERNS,
+    NEGATIVE_PATTERNS,
+    extract_skills,
+    extract_skills_with_evidence,
+)
 
 _KB = load_knowledge_base()
 _PROJ_KB = _KB.get("project_rules", {})
@@ -87,6 +92,9 @@ class Project(BaseModel):
     highlights: List[str] = Field(default_factory=list)
     link: Optional[str] = None
     confidence: float = 0.0
+    raw_lines: List[str] = Field(default_factory=list)
+    technology_evidence: Dict[str, List[Dict[str, Any]]] = Field(default_factory=dict)
+    low_confidence_technologies: List[Dict[str, Any]] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
@@ -139,29 +147,157 @@ _NON_TOOL_CONCEPTS: Set[str] = {
 }
 
 
-def _enrich_project_technologies(proj: Project) -> List[str]:
-    """Merge explicit stack technologies with named tools detected in title and description."""
-    ordered: List[str] = []
-    seen = set()
+def _is_blocked_skill_phrase(text: str) -> bool:
+    """Checks whether an explicit skill token actually contains negative or aspirational framing."""
+    return bool(
+        any(p.search(text) for p in NEGATIVE_PATTERNS)
+        or any(p.search(text) for p in ASPIRATIONAL_PATTERNS)
+    )
 
+
+def _find_line_evidence(token: str, raw_lines: List[str], fallback: str) -> str:
+    tok_low = token.strip().lower()
+    for ln in raw_lines:
+        if tok_low and tok_low in ln.lower():
+            return ln.strip()
+    return fallback
+
+
+def _enrich_project_technologies(proj: Project) -> List[str]:
+    """
+    Extracts and validates project-scoped skills using extract_skills_with_evidence(source_section='projects').
+    - Preserves per-skill SkillEvidence (explicit, alias, semantic) and confidence.
+    - Deduplicates project skills while retaining multiple supporting evidence references.
+    - Rejects negative/aspirational skills and enforces a title-only guard so skills mentioned
+      solely in the project title without body or explicit list support go to low-confidence review.
+    """
+    ordered: List[str] = []
+    seen: Set[str] = set()
+    ev_map: Dict[str, List[Dict[str, Any]]] = {}
+    low_conf_list: List[Dict[str, Any]] = []
+    low_seen: Set[str] = set()
+
+    raw_text = "\n".join(proj.raw_lines) if proj.raw_lines else "\n".join(
+        p for p in [proj.name or proj.title or "", proj.description or ""] if p
+    )
+
+    # 1. Explicit technologies parsed from 'Tech Stack:' / pipe-list lines
     for t in proj.technologies:
         clean = t.strip()
-        if clean and clean.lower() not in seen and clean.lower() not in _NON_TOOL_CONCEPTS:
-            seen.add(clean.lower())
-            ordered.append(clean)
+        low = clean.lower()
+        if not clean or low in seen:
+            continue
+        if low in _NON_TOOL_CONCEPTS or _is_blocked_skill_phrase(clean):
+            if low not in low_seen:
+                low_seen.add(low)
+                low_conf_list.append({
+                    "canonical_name": clean,
+                    "confidence": 0.20,
+                    "match_type": "unsupported",
+                    "reason": "non_tool_or_negative_explicit_entry",
+                    "evidence": [{"text": clean, "source_section": "projects", "match_type": "unsupported"}],
+                })
+            continue
+        ev_line = _find_line_evidence(clean, proj.raw_lines, clean)
+        if _is_blocked_skill_phrase(ev_line):
+            if low not in low_seen:
+                low_seen.add(low)
+                low_conf_list.append({
+                    "canonical_name": clean,
+                    "confidence": 0.20,
+                    "match_type": "unsupported",
+                    "reason": "negative_or_aspirational_context",
+                    "evidence": [{"text": ev_line, "source_section": "projects", "match_type": "unsupported"}],
+                })
+            continue
+        seen.add(low)
+        ordered.append(clean)
+        ev_map.setdefault(clean, []).append({
+            "text": ev_line,
+            "source_section": "projects",
+            "match_type": "explicit",
+            "confidence": 0.85,
+        })
 
-    search_parts = [proj.name or proj.title or ""] + proj.highlights
-    if proj.description:
-        search_parts.append(proj.description)
-    search_text = "\n".join(search_parts)
-    if search_text.strip():
-        skills_map = extract_skills(search_text)
-        for bucket in skills_map.values():
-            for skill in bucket:
-                if skill.lower() not in seen and skill.lower() not in _NON_TOOL_CONCEPTS:
-                    seen.add(skill.lower())
-                    ordered.append(skill)
+    # 2. Body-text extraction (highlights + description, excluding title-only guessing)
+    body_parts = list(proj.highlights)
+    if proj.description and proj.description.strip() not in "\n".join(proj.highlights):
+        body_parts.append(proj.description.strip())
+    body_text = "\n".join(p for p in body_parts if p and p.strip())
 
+    if body_text.strip():
+        accepted_body, low_body = extract_skills_with_evidence(
+            body_text,
+            source_section="projects",
+            raw_full_text=raw_text or body_text,
+            enable_semantic=True,
+        )
+        for sk in accepted_body:
+            c_name = sk.canonical_name
+            low_name = c_name.lower()
+            if low_name in _NON_TOOL_CONCEPTS:
+                continue
+            ev_dicts = [
+                {
+                    "text": e.text,
+                    "source_section": e.source_section or "projects",
+                    "match_type": e.match_type,
+                    "confidence": sk.confidence,
+                    "start": e.start,
+                    "end": e.end,
+                }
+                for e in sk.evidence
+            ]
+            if low_name not in seen:
+                seen.add(low_name)
+                ordered.append(c_name)
+                ev_map[c_name] = ev_dicts
+            else:
+                # Merge additional evidence snippets for existing skill without duplicating technology name
+                existing_key = next((k for k in ev_map if k.lower() == low_name), c_name)
+                existing_evs = ev_map.setdefault(existing_key, [])
+                for ed in ev_dicts:
+                    if not any(
+                        x.get("text") == ed["text"] and x.get("match_type") == ed["match_type"]
+                        for x in existing_evs
+                    ):
+                        existing_evs.append(ed)
+
+        for low_sk in low_body:
+            low_key = low_sk.canonical_name.lower()
+            if low_key not in seen and low_key not in low_seen:
+                low_seen.add(low_key)
+                low_conf_list.append({
+                    "canonical_name": low_sk.canonical_name,
+                    "confidence": low_sk.confidence,
+                    "match_type": "unsupported",
+                    "reason": "aspirational_negative_or_low_confidence",
+                    "evidence": [e.model_dump() for e in low_sk.evidence],
+                })
+
+    # 3. Title-Only Guard: skills appearing ONLY in title without body/explicit list support go to review
+    title_text = (proj.name or proj.title or "").strip()
+    if title_text:
+        title_accepted, _ = extract_skills_with_evidence(
+            title_text,
+            source_section="projects",
+            raw_full_text=raw_text or title_text,
+            enable_semantic=False,
+        )
+        for sk in title_accepted:
+            low_name = sk.canonical_name.lower()
+            if low_name not in seen and low_name not in _NON_TOOL_CONCEPTS and low_name not in low_seen:
+                low_seen.add(low_name)
+                low_conf_list.append({
+                    "canonical_name": sk.canonical_name,
+                    "confidence": min(0.30, sk.confidence),
+                    "match_type": "unsupported",
+                    "reason": "title_only_without_body_evidence",
+                    "evidence": [e.model_dump() for e in sk.evidence],
+                })
+
+    proj.technology_evidence = ev_map
+    proj.low_confidence_technologies = low_conf_list
     return ordered
 
 
@@ -353,8 +489,6 @@ def parse_projects_candidates(
                         current_candidate.technologies.extend(techs)
                     else:
                         current_candidate.name = f"{parts[0]} — {part1}"
-                        for b in part_skills.values():
-                            current_candidate.technologies.extend(b)
             last_was_bullet = False
         else:
             current_candidate.raw_lines.append(line)
@@ -423,6 +557,7 @@ def parse_projects_candidates(
             highlights=cand.highlights,
             link=cand.link,
             confidence=cand.confidence,
+            raw_lines=cand.raw_lines,
         )
         proj_obj.technologies = _enrich_project_technologies(proj_obj)
         accepted.append(proj_obj)

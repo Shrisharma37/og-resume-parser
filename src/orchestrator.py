@@ -330,10 +330,29 @@ class ResumeParserOrchestrator:
 
         skills_text = sections.get("skills", "") or sections.get("technical_skills", "")
         skills_accepted, skills_low_conf = extract_skills_with_evidence(
-            skills_text, source_section="skills", raw_full_text=norm_doc.original_text
+            skills_text, source_section="skills", raw_full_text=norm_doc.original_text, enable_semantic=False
         )
         skills_list = sorted({s.canonical_name for s in skills_accepted})
-        technical_skills = TechnicalSkills(technologies=skills_list)
+        skill_evidence_map = {
+            s.canonical_name: s.evidence[0].text
+            for s in skills_accepted
+            if s.evidence and s.evidence[0].text
+        }
+        skill_details = [
+            {
+                "canonical_name": s.canonical_name,
+                "category": s.category,
+                "confidence": s.confidence,
+                "match_type": s.evidence[0].match_type if s.evidence else "explicit",
+                "evidence": [e.model_dump() for e in s.evidence],
+            }
+            for s in skills_accepted
+        ]
+        technical_skills = TechnicalSkills(
+            technologies=skills_list,
+            skill_evidence=skill_evidence_map,
+            skill_details=skill_details,
+        )
 
         education_text = sections.get("education", "")
         education = extract_education(education_text)
@@ -357,6 +376,9 @@ class ResumeParserOrchestrator:
                     end_date=rec.end_date,
                     description="\n".join(rec.highlights) if rec.highlights else None,
                     technologies=rec.technologies or [],
+                    technology_evidence=getattr(rec, "technology_evidence", {}) or {},
+                    low_confidence_technologies=getattr(rec, "low_confidence_technologies", []) or [],
+                    source_evidence="\n".join(rec.raw_lines) if rec.raw_lines else None,
                 )
             )
 
@@ -378,6 +400,9 @@ class ResumeParserOrchestrator:
                             end_date=vr.end_date,
                             description="\n".join(vr.highlights) if vr.highlights else None,
                             technologies=vr.technologies or [],
+                            technology_evidence=getattr(vr, "technology_evidence", {}) or {},
+                            low_confidence_technologies=getattr(vr, "low_confidence_technologies", []) or [],
+                            source_evidence="\n".join(vr.raw_lines) if vr.raw_lines else None,
                         )
                     )
                     existing_exp_keys.add(key)
@@ -395,18 +420,33 @@ class ResumeParserOrchestrator:
                     role=pr.role,
                     description=desc,
                     technologies=pr.technologies or [],
+                    technology_evidence=getattr(pr, "technology_evidence", {}) or {},
+                    low_confidence_technologies=getattr(pr, "low_confidence_technologies", []) or [],
                     link=pr.link,
+                    source_evidence="\n".join(pr.raw_lines) if pr.raw_lines else None,
                 )
             )
         metrics["timings_ms"]["heuristic_parsing"] = round((time.perf_counter() - t2) * 1000, 2)
 
         # Step 4: Assemble preliminary output and run Pre-Repair Multi-Layer Validation
         timestamp_str = datetime.now(timezone.utc).isoformat()
+        proj_low_skills = [
+            {"project": p.title or p.name, **item}
+            for p in projects
+            for item in (p.low_confidence_technologies or [])
+        ]
+        exp_low_skills = [
+            {"company": e.company, "role": e.role, **item}
+            for e in experience
+            for item in (e.low_confidence_technologies or [])
+        ]
         unresolved_blocks: Dict[str, Any] = {
             "experience": exp_unresolved,
             "projects": proj_unresolved,
             "education": [],
             "skills": [s.model_dump() for s in skills_low_conf],
+            "project_skills": proj_low_skills,
+            "experience_skills": exp_low_skills,
         }
         if extracted.get("unresolved_ocr_pages"):
             unresolved_blocks["ocr"] = [
@@ -514,6 +554,12 @@ class ResumeParserOrchestrator:
                         ai_called = True
                         ai_used = True
                         metrics["ai_invoked"] = True
+                        final_val = validate_resume(
+                            output,
+                            original_text=norm_doc.original_text,
+                            pages=norm_doc.pages,
+                            section_confidences=output.metadata.confidence,
+                        )
                     except Exception as exc:
                         logger.warning("Targeted AI fallback failed: %s. Preserving local extraction.", exc)
                         metrics["ai_error"] = str(exc)
@@ -569,6 +615,12 @@ class ResumeParserOrchestrator:
         output.metadata.normalization_report = norm_report
         output.metadata.semantic_validation_report = final_val.semantic_validation_report
         output.metadata.confidence_breakdown = final_val.confidence_breakdown
+        if final_val.unresolved_fields:
+            combined_review = list(output.metadata.manual_review_fields or [])
+            for fld in final_val.unresolved_fields:
+                if fld not in combined_review:
+                    combined_review.append(fld)
+            output.metadata.manual_review_fields = combined_review
 
         metrics["normalization"] = norm_doc.stats
         metrics["normalization_report"] = norm_report
@@ -585,6 +637,8 @@ class ResumeParserOrchestrator:
             "semantic_validation_report": final_val.semantic_validation_report,
             "confidence": final_val.confidence_breakdown,
             "ai_repairs": output.metadata.ai_repairs,
+            "ai_audit_trail": output.metadata.ai_audit_trail,
+            "manual_review_fields": output.metadata.manual_review_fields,
         }
 
         metrics["quality"] = {

@@ -21,6 +21,7 @@ from src.domain_models import (
     Project,
     Skill,
     SkillCategory,
+    SkillEvidence,
 )
 from src.parsers.skills_constants import SKILL_TAXONOMY
 from src.schemas import (
@@ -225,22 +226,26 @@ class LegacyResumeAdapter:
                     is_current=is_current,
                     is_expected=is_expected,
                     grade=grade_obj,
+                    source_evidence=edu.source_evidence,
                 )
             )
 
         # 3. Skills Mapping (global technical skills)
         skills_list: List[Skill] = []
+        skill_ev_map = legacy_model.technical_skills.skill_evidence or {}
         for tech in legacy_model.technical_skills.technologies:
             clean_tech = tech.strip()
             if clean_tech:
                 cat = _categorize_skill(clean_tech)
+                ev_txt = skill_ev_map.get(clean_tech) or skill_ev_map.get(tech)
+                ev_objs = [SkillEvidence(text=ev_txt, source_section="skills")] if ev_txt else []
                 skills_list.append(
                     Skill(
                         canonical_name=clean_tech,
                         category=cat,
                         aliases=[],
                         confidence=1.0,
-                        evidence=[],
+                        evidence=ev_objs,
                         proficiency="unknown",
                     )
                 )
@@ -269,7 +274,10 @@ class LegacyResumeAdapter:
                     end_date=exp.end_date,
                     description=exp.description,
                     technologies=list(exp.technologies or []),
+                    technology_evidence=dict(exp.technology_evidence or {}),
+                    low_confidence_technologies=list(exp.low_confidence_technologies or []),
                     confidence=1.0 if (exp.company and exp.role) else 0.4,
+                    source_evidence=exp.source_evidence,
                 )
             )
 
@@ -284,8 +292,11 @@ class LegacyResumeAdapter:
                     role=proj.role,
                     description=proj.description,
                     technologies=list(proj.technologies or []),
+                    technology_evidence=dict(proj.technology_evidence or {}),
+                    low_confidence_technologies=list(proj.low_confidence_technologies or []),
                     link=proj.link,  # type: ignore[arg-type]
                     confidence=p_conf,
+                    source_evidence=proj.source_evidence,
                 )
             )
 
@@ -334,12 +345,18 @@ class LegacyResumeAdapter:
                     start_date=edu.start_date,
                     end_date=edu.end_date,
                     grade_or_gpa=grade_str,
+                    source_evidence=edu.source_evidence,
                 )
             )
 
         # 3. Technical Skills Mapping
         global_techs = [s.canonical_name for s in canonical_resume.skills]
-        legacy_skills = LegacyTechnicalSkills(technologies=global_techs)
+        skill_ev_map = {
+            s.canonical_name: s.evidence[0].text
+            for s in canonical_resume.skills
+            if s.evidence and s.evidence[0].text
+        }
+        legacy_skills = LegacyTechnicalSkills(technologies=global_techs, skill_evidence=skill_ev_map)
 
         # 4. Experience Mapping
         legacy_exp: List[LegacyExperience] = []
@@ -353,6 +370,9 @@ class LegacyResumeAdapter:
                     end_date=exp.end_date,
                     description=exp.description,
                     technologies=list(exp.technologies or []),
+                    technology_evidence=dict(exp.technology_evidence or {}),
+                    low_confidence_technologies=list(exp.low_confidence_technologies or []),
+                    source_evidence=exp.source_evidence,
                 )
             )
 
@@ -366,7 +386,10 @@ class LegacyResumeAdapter:
                     role=proj.role,
                     description=proj.description,
                     technologies=list(proj.technologies or []),
+                    technology_evidence=dict(proj.technology_evidence or {}),
+                    low_confidence_technologies=list(proj.low_confidence_technologies or []),
                     link=_url_to_str(proj.link),
+                    source_evidence=proj.source_evidence,
                 )
             )
 
@@ -395,6 +418,8 @@ class LegacyResumeAdapter:
             confidence=meta_dict.get("confidence"),
             unresolved_blocks=meta_dict.get("unresolved_blocks"),
             ai_repairs=meta_dict.get("ai_repairs", []),
+            ai_audit_trail=meta_dict.get("ai_audit_trail", []),
+            manual_review_fields=meta_dict.get("manual_review_fields", []),
             is_scanned_pdf=meta_dict.get("is_scanned_pdf", False),
             scanned_pages=meta_dict.get("scanned_pages", []),
             ocr_applied=meta_dict.get("ocr_applied", False),

@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from src.parsers.date_parser import extract_date_range, normalize_iso_date
 from src.parsers.knowledge_base import load_knowledge_base
-from src.parsers.skills_parser import extract_skills
+from src.parsers.skills_parser import extract_skills_with_evidence
 
 _KB = load_knowledge_base()
 _EXP_KB = _KB.get("experience_rules", {})
@@ -87,6 +87,9 @@ class WorkExperience(BaseModel):
     highlights: List[str] = Field(default_factory=list)
     technologies: List[str] = Field(default_factory=list)
     confidence: float = 0.0
+    raw_lines: List[str] = Field(default_factory=list)
+    technology_evidence: Dict[str, List[Dict[str, Any]]] = Field(default_factory=dict)
+    low_confidence_technologies: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 def _clean_token(text: str) -> str:
@@ -178,23 +181,80 @@ def _classify_experience_type(
 
 
 def _extract_experience_technologies(rec: WorkExperience) -> List[str]:
-    """Extract canonical technologies scoped strictly to this experience record."""
-    parts: List[str] = []
-    if rec.title:
-        parts.append(rec.title)
-    parts.extend(rec.highlights)
-    joined = "\n".join(parts)
-    if not joined.strip():
-        return list(rec.technologies)
+    """
+    Extract canonical technologies and grounded semantic capabilities scoped strictly
+    to this work experience record using extract_skills_with_evidence(source_section='experience').
+    """
+    raw_text = "\n".join(rec.raw_lines) if rec.raw_lines else "\n".join(rec.highlights)
+    found: List[str] = []
+    seen: Set[str] = set()
+    ev_map: Dict[str, List[Dict[str, Any]]] = {}
+    low_conf_list: List[Dict[str, Any]] = []
+    low_seen: Set[str] = set()
 
-    skills_map = extract_skills(joined)
-    found: List[str] = list(rec.technologies)
-    seen = {t.lower() for t in found}
-    for bucket in skills_map.values():
-        for skill in bucket:
-            if skill.lower() not in seen:
-                seen.add(skill.lower())
-                found.append(skill)
+    for t in rec.technologies:
+        clean = t.strip()
+        if clean and clean.lower() not in seen:
+            seen.add(clean.lower())
+            found.append(clean)
+            ev_line = next((ln.strip() for ln in rec.raw_lines if clean.lower() in ln.lower()), clean)
+            ev_map.setdefault(clean, []).append({
+                "text": ev_line,
+                "source_section": "experience",
+                "match_type": "explicit",
+                "confidence": 0.85,
+            })
+
+    body_text = "\n".join(h for h in rec.highlights if h and h.strip())
+    if body_text.strip():
+        accepted, low_conf = extract_skills_with_evidence(
+            body_text,
+            source_section="experience",
+            raw_full_text=raw_text or body_text,
+            enable_semantic=True,
+        )
+        for sk in accepted:
+            c_name = sk.canonical_name
+            low_name = c_name.lower()
+            ev_dicts = [
+                {
+                    "text": e.text,
+                    "source_section": e.source_section or "experience",
+                    "match_type": e.match_type,
+                    "confidence": sk.confidence,
+                    "start": e.start,
+                    "end": e.end,
+                }
+                for e in sk.evidence
+            ]
+            if low_name not in seen:
+                seen.add(low_name)
+                found.append(c_name)
+                ev_map[c_name] = ev_dicts
+            else:
+                existing_key = next((k for k in ev_map if k.lower() == low_name), c_name)
+                existing_evs = ev_map.setdefault(existing_key, [])
+                for ed in ev_dicts:
+                    if not any(
+                        x.get("text") == ed["text"] and x.get("match_type") == ed["match_type"]
+                        for x in existing_evs
+                    ):
+                        existing_evs.append(ed)
+
+        for low_sk in low_conf:
+            lk = low_sk.canonical_name.lower()
+            if lk not in seen and lk not in low_seen:
+                low_seen.add(lk)
+                low_conf_list.append({
+                    "canonical_name": low_sk.canonical_name,
+                    "confidence": low_sk.confidence,
+                    "match_type": "unsupported",
+                    "reason": "aspirational_negative_or_low_confidence",
+                    "evidence": [e.model_dump() for e in low_sk.evidence],
+                })
+
+    rec.technology_evidence = ev_map
+    rec.low_confidence_technologies = low_conf_list
     return found
 
 
@@ -454,6 +514,7 @@ def parse_experience_candidates(
             highlights=cand.highlights,
             technologies=cand.technologies,
             confidence=cand.confidence,
+            raw_lines=cand.raw_lines,
         )
         work_rec.experience_type = _classify_experience_type(
             section_hint, work_rec.title, work_rec.company, work_rec.highlights

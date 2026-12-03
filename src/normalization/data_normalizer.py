@@ -14,6 +14,12 @@ from src.adapters.legacy_resume_adapter import _parse_grade
 from src.parsers.date_parser import validate_date_value
 from src.parsers.skills_parser import _categorize_skill, extract_skills
 from src.schemas import ResumeOutput
+from src.validation.profile_validator import (
+    normalize_whitespace_name,
+    validate_full_name,
+    validate_github_url,
+    validate_linkedin_url,
+)
 
 _DEGREE_EXPANSIONS: Dict[str, str] = {
     "b.tech": "Bachelor of Technology",
@@ -69,7 +75,7 @@ _EXPERIENCE_TYPE_DISPLAY: Dict[str, str] = {
 
 _BACKEND_TOOLS: Set[str] = {
     "fastapi", "express.js", "node.js", "django", "flask", "spring boot",
-    "rest api", "graphql", "grpc", "celery", "rabbitmq", "kafka", "nest.js",
+    "rest api", "api development", "graphql", "grpc", "celery", "rabbitmq", "kafka", "nest.js",
 }
 _FRONTEND_TOOLS: Set[str] = {
     "react", "next.js", "angular", "vue.js", "tailwind css", "shadcn ui",
@@ -93,27 +99,34 @@ _LINK_LINE_RE = re.compile(
 )
 
 
-def _normalize_name_value(raw_name: Optional[str], raw_text: str = "") -> Tuple[Optional[str], Optional[str], List[str]]:
+def _normalize_name_value(raw_name: Optional[str], raw_text: str = "") -> Tuple[Optional[str], Optional[str], List[str], List[str]]:
+    """
+    Cleans name whitespace and ALL-CAPS casing when structurally valid.
+    Never alters or guesses an invalid name (preserves original_value and emits warning).
+    """
     transforms: List[str] = []
+    warnings: List[str] = []
     if not raw_name or not str(raw_name).strip():
-        return None, raw_name, transforms
+        return None, raw_name, transforms, warnings
 
     orig = str(raw_name)
-    cleaned = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\S*", " ", orig)
-    cleaned = re.sub(r"(?:\+?\d{1,3}[-.\s]?)?\(?\d{2,5}\)?[-.\s]?\d{3,5}[-.\s]?\d{4,6}", " ", cleaned)
-    cleaned = re.sub(r"[#|•·]+", " ", cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    cleaned = normalize_whitespace_name(orig)
+    res = validate_full_name(cleaned)
+    if not res.is_valid:
+        warnings.append(res.reason or f"Invalid candidate name '{orig}' preserved in original_values")
+        return None, orig, transforms, warnings
 
-    if cleaned != orig:
-        transforms.append(f"profile.full_name: stripped extraction artifacts from '{orig}' -> '{cleaned}'")
+    normalized = res.normalized_value or ""
+    if normalized != orig:
+        transforms.append(f"profile.full_name: normalized whitespace '{orig}' -> '{normalized}'")
 
-    if cleaned.isupper() and len(cleaned.split()) <= 5:
-        titled = " ".join(w.capitalize() for w in cleaned.split())
-        if titled != cleaned:
-            transforms.append(f"profile.full_name: title-cased '{cleaned}' -> '{titled}'")
-            cleaned = titled
+    if normalized.isupper() and len(normalized.split()) <= 5:
+        titled = " ".join(w.capitalize() for w in normalized.split())
+        if titled != normalized:
+            transforms.append(f"profile.full_name: title-cased '{normalized}' -> '{titled}'")
+            normalized = titled
 
-    return cleaned or None, orig, transforms
+    return normalized or None, orig, transforms, warnings
 
 
 def _normalize_phone_value(raw_phone: Optional[str]) -> Tuple[Optional[str], Optional[str], List[str]]:
@@ -134,12 +147,34 @@ def _normalize_phone_value(raw_phone: Optional[str]) -> Tuple[Optional[str], Opt
     return compact, orig, transforms
 
 
-def _normalize_url_value(raw_url: Optional[str], field: str) -> Tuple[Optional[str], Optional[str], List[str]]:
+def _normalize_url_value(raw_url: Optional[str], field: str) -> Tuple[Optional[str], Optional[str], List[str], List[str]]:
     transforms: List[str] = []
+    warnings: List[str] = []
     if not raw_url or not str(raw_url).strip():
-        return None, raw_url, transforms
+        return None, raw_url, transforms, warnings
 
     orig = str(raw_url).strip()
+
+    if field == "linkedin_url":
+        res = validate_linkedin_url(orig)
+        if not res.is_valid:
+            warnings.append(res.reason or f"Invalid LinkedIn URL '{orig}' preserved in original_values")
+            return None, orig, transforms, warnings
+        normalized = res.normalized_value
+        if normalized and normalized != orig:
+            transforms.append(f"profile.linkedin_url: normalized '{orig}' -> '{normalized}'")
+        return normalized, orig, transforms, warnings
+
+    if field == "github_url":
+        res = validate_github_url(orig)
+        if not res.is_valid:
+            warnings.append(res.reason or f"Invalid GitHub URL '{orig}' preserved in original_values")
+            return None, orig, transforms, warnings
+        normalized = res.normalized_value
+        if normalized and normalized != orig:
+            transforms.append(f"profile.github_url: normalized '{orig}' -> '{normalized}'")
+        return normalized, orig, transforms, warnings
+
     candidate = orig if orig.startswith(("http://", "https://")) else f"https://{orig}"
     try:
         parsed = urlparse(candidate)
@@ -151,7 +186,7 @@ def _normalize_url_value(raw_url: Optional[str], field: str) -> Tuple[Optional[s
 
     if normalized != orig:
         transforms.append(f"profile.{field}: normalized '{orig}' -> '{normalized}'")
-    return normalized, orig, transforms
+    return normalized, orig, transforms, warnings
 
 
 def _normalize_degree_title(raw_deg: Optional[str]) -> Tuple[Optional[str], List[str]]:
@@ -365,8 +400,9 @@ def normalize_resume_data(
     warnings: List[str] = []
 
     # 1. Profile Normalization
-    norm_name, orig_name, t_name = _normalize_name_value(resume.profile.full_name, original_text)
+    norm_name, orig_name, t_name, w_name = _normalize_name_value(resume.profile.full_name, original_text)
     transformations.extend(t_name)
+    warnings.extend(w_name)
 
     norm_phone, orig_phone, t_phone = _normalize_phone_value(resume.profile.phone)
     transformations.extend(t_phone)
@@ -376,10 +412,11 @@ def normalize_resume_data(
     if norm_email and orig_email and norm_email != orig_email:
         transformations.append(f"profile.email: lowercased '{orig_email}' -> '{norm_email}'")
 
-    norm_li, orig_li, t_li = _normalize_url_value(resume.profile.linkedin_url, "linkedin_url")
-    norm_gh, orig_gh, t_gh = _normalize_url_value(resume.profile.github_url, "github_url")
-    norm_pf, orig_pf, t_pf = _normalize_url_value(resume.profile.portfolio_url, "portfolio_url")
+    norm_li, orig_li, t_li, w_li = _normalize_url_value(resume.profile.linkedin_url, "linkedin_url")
+    norm_gh, orig_gh, t_gh, w_gh = _normalize_url_value(resume.profile.github_url, "github_url")
+    norm_pf, orig_pf, t_pf, w_pf = _normalize_url_value(resume.profile.portfolio_url, "portfolio_url")
     transformations.extend(t_li + t_gh + t_pf)
+    warnings.extend(w_li + w_gh + w_pf)
 
     normalized_profile = {
         "full_name": norm_name,
@@ -469,6 +506,7 @@ def normalize_resume_data(
             "name": proj.name or proj.title,
             "description": desc,
             "technologies": techs,
+            "technology_evidence": getattr(proj, "technology_evidence", {}) or {},
             "url": proj.link,
             "role": proj.role,
         })

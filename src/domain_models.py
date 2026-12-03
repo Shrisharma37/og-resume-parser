@@ -56,6 +56,7 @@ class SkillEvidence(BaseModel):
 
     text: str
     source_section: str | None = None
+    match_type: Literal["explicit", "alias", "semantic", "unsupported"] = "explicit"
     page: int | None = None
     start: int | None = None
     end: int | None = None
@@ -139,6 +140,7 @@ class Education(BaseModel):
     is_current: bool = False
     is_expected: bool = False
     grade: Grade | None = None
+    source_evidence: str | None = None
 
 
 ExperienceType = Literal[
@@ -162,7 +164,10 @@ class Experience(BaseModel):
     end_date: str | None = None
     description: str | None = None
     technologies: list[str] = Field(default_factory=list)
+    technology_evidence: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
+    low_confidence_technologies: list[dict[str, Any]] = Field(default_factory=list)
     confidence: float = 0.0
+    source_evidence: str | None = None
 
 
 class Project(BaseModel):
@@ -172,8 +177,11 @@ class Project(BaseModel):
     role: str | None = None
     description: str | None = None
     technologies: list[str] = Field(default_factory=list)
+    technology_evidence: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
+    low_confidence_technologies: list[dict[str, Any]] = Field(default_factory=list)
     link: HttpUrl | None = None
     confidence: float = 0.0
+    source_evidence: str | None = None
 
     @field_validator("link", mode="before")
     @classmethod

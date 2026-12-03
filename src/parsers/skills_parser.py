@@ -58,6 +58,84 @@ ASPIRATIONAL_PATTERNS = [
     ),
 ]
 
+# Negative / exclusion clauses where mentioned technologies are explicitly NOT used
+NEGATIVE_PATTERNS = [
+    re.compile(
+        r"\b(?:without\s+(?:using|any|relying\s+on|having)|"
+        r"no\s+(?:prior\s+|practical\s+|hands[- ]on\s+)?experience\s+(?:with|in|of)|"
+        r"not\s+using|never\s+used|did\s+not\s+use|didn'?t\s+use|"
+        r"avoided|excluding|instead\s+of|rather\s+than|"
+        r"lack(?:ing)?\s+(?:experience|knowledge)\s+(?:with|in|of))\b[^.;\n]*",
+        re.IGNORECASE,
+    ),
+]
+
+# Controlled capability-level semantic extraction rules (never infer specific vendor tools)
+SEMANTIC_CAPABILITY_RULES: List[Tuple[str, str, List[re.Pattern[str]]]] = [
+    (
+        "API Development",
+        "frameworks_libraries",
+        [
+            re.compile(
+                r"\b(?:created|built|developed|implemented|designed|exposed|wrote|architected)\s+"
+                r"(?:[a-z]+\s+){0,3}(?:(?:rest(?:ful)?|http|web|backend|api)\s+)?endpoints?\b",
+                re.IGNORECASE,
+            ),
+            re.compile(
+                r"\b(?:created|built|developed|implemented|designed|exposed|architected)\s+"
+                r"(?:a\s+|an\s+|the\s+)?(?:rest(?:ful)?\s+apis?|http\s+apis?|web\s+apis?|backend\s+apis?)\b",
+                re.IGNORECASE,
+            ),
+            re.compile(r"\b(?:rest(?:ful)?\s+api\s+endpoints?|api\s+endpoints?)\b", re.IGNORECASE),
+        ],
+    ),
+    (
+        "Authentication",
+        "security",
+        [
+            re.compile(r"\buser\s+authentication\b", re.IGNORECASE),
+            re.compile(
+                r"\bauthentication\s+(?:and\s+authorization|system|flow|service|middleware|endpoints?)\b",
+                re.IGNORECASE,
+            ),
+            re.compile(
+                r"\b(?:implemented|built|created|added|designed|integrated)\s+"
+                r"(?:[a-z]+\s+){0,3}(?:authentication|auth\s+flow|role[- ]based\s+access\s+control|login\s+(?:and\s+)?(?:signup|registration|flows?)|session\s+management)\b",
+                re.IGNORECASE,
+            ),
+            re.compile(r"\brole[- ]based\s+access\s+control\b", re.IGNORECASE),
+        ],
+    ),
+    (
+        "CI/CD",
+        "cloud_devops",
+        [
+            re.compile(r"\bcontinuous\s+(?:integration|deployment|delivery)\b", re.IGNORECASE),
+            re.compile(r"\bautomated\s+(?:build|deployment|release)\s+pipelines?\b", re.IGNORECASE),
+        ],
+    ),
+    (
+        "Unit Testing",
+        "testing_qa",
+        [
+            re.compile(
+                r"\b(?:wrote|built|implemented|added|created)\s+(?:[a-z]+\s+){0,2}unit\s+tests?\b",
+                re.IGNORECASE,
+            ),
+        ],
+    ),
+    (
+        "Integration Testing",
+        "testing_qa",
+        [
+            re.compile(
+                r"\b(?:wrote|built|implemented|added|created)\s+(?:[a-z]+\s+){0,2}integration\s+tests?\b",
+                re.IGNORECASE,
+            ),
+        ],
+    ),
+]
+
 # Company names or titles that contain ambiguous tech keywords (e.g. "Go Corp", "Go Inc")
 AMBIGUOUS_COMPANY_RE = re.compile(
     r"\b(?:Go|Docker|Git|Rust|Ruby|Spring)\s+(?:Corp(?:oration)?|Inc(?:\.|\b)|LLC|Ltd|Company|Technologies|Solutions|Group|Labs|Enterprises)\b",
@@ -91,8 +169,8 @@ _KB_AMBIGUOUS_RE = (
 
 def _clean_text_for_skills(text: str) -> str:
     """
-    Masks aspirational learning clauses, company entities, and ordinary English idioms
-    so they are not mistakenly extracted as verified candidate skills.
+    Masks aspirational learning clauses, negative/exclusion clauses, company entities,
+    and ordinary English idioms so they are not mistakenly extracted as verified skills.
     """
     if not text:
         return ""
@@ -101,6 +179,9 @@ def _clean_text_for_skills(text: str) -> str:
     cleaned = AMBIGUOUS_GO_VERB_RE.sub(" [VERB] ", cleaned)
     if _KB_AMBIGUOUS_RE is not None:
         cleaned = _KB_AMBIGUOUS_RE.sub(" [PROSE] ", cleaned)
+
+    for pat in NEGATIVE_PATTERNS:
+        cleaned = pat.sub(" [NEGATIVE] ", cleaned)
 
     for pat in ASPIRATIONAL_PATTERNS:
         cleaned = pat.sub(" [ASPIRATIONAL] ", cleaned)
@@ -145,6 +226,7 @@ def _compute_confidence(
     is_prose: bool,
     is_negative_context: bool,
     is_exact_alias: bool,
+    is_semantic: bool = False,
 ) -> float:
     """
     Computes a transparent confidence score for an extracted skill:
@@ -155,6 +237,7 @@ def _compute_confidence(
     - +0.05 for exact canonical alias match
     - -0.30 for negative-context masking
     - -0.20 for ambiguous case or prose context
+    - Semantic capability match defaults to contextual weight (capped <= 0.75)
     Clamped strictly between 0.0 and 1.0.
     """
     score = 0.55
@@ -174,10 +257,22 @@ def _compute_confidence(
     if is_negative_context:
         score -= 0.30
 
-    if is_prose:
+    if is_semantic:
+        # Semantic activity capabilities require context grounding and stay below explicit-list confidence
+        score = min(0.75, max(0.55, score + 0.05))
+    elif is_prose:
         score -= 0.20
 
     return max(0.0, min(1.0, round(score, 2)))
+
+
+def _is_grounded_in_corpus(evidence_text: str, raw_full_text: str) -> bool:
+    """Validates that supporting snippet exists in the original document text when supplied."""
+    if not raw_full_text or not raw_full_text.strip():
+        return True
+    ev_norm = re.sub(r"\s+", " ", evidence_text.strip().lower())
+    corpus_norm = re.sub(r"\s+", " ", raw_full_text.strip().lower())
+    return bool(ev_norm and ev_norm in corpus_norm)
 
 
 def extract_skills_with_evidence(
@@ -185,18 +280,27 @@ def extract_skills_with_evidence(
     source_section: str = "skills",
     raw_full_text: str = "",
     page: Optional[int] = None,
+    enable_semantic: Optional[bool] = None,
 ) -> Tuple[List[Skill], List[Skill]]:
     """
-    Extracts skills along with textual evidence and confidence scoring.
+    Extracts skills along with textual evidence, match_type, and confidence scoring.
+    Supports explicit, alias, semantic (capability-level), and unsupported classifications.
     Returns:
         (accepted_skills, low_confidence_candidates)
-        where accepted_skills have confidence >= 0.45.
+        where accepted_skills have confidence >= 0.45 and valid non-negative evidence.
     """
     if not text or not text.strip():
         return [], []
 
-    # Check for aspirational/negative context in raw text prior to cleaning
-    has_negative_global = bool(any(pat.search(text) for pat in ASPIRATIONAL_PATTERNS))
+    use_semantic = (
+        enable_semantic
+        if enable_semantic is not None
+        else ((source_section or "").lower() in ("projects", "experience", "work_history"))
+    )
+
+    # Check for aspirational or negative exclusion contexts prior to cleaning
+    has_aspirational_global = bool(any(pat.search(text) for pat in ASPIRATIONAL_PATTERNS))
+    has_negative_global = bool(any(pat.search(text) for pat in NEGATIVE_PATTERNS))
 
     sanitized_text = _clean_text_for_skills(text)
     sanitized_lines = sanitized_text.splitlines()
@@ -216,32 +320,35 @@ def extract_skills_with_evidence(
         line_has_prefix = bool(TECH_PREFIX_RE.search(line))
         line_is_prose = line.count(" ") > 10 and not any(d in line for d in (",", "|", "•", "·", ";"))
 
-        # Capture aspirational / learning skills into low-confidence candidate pool
-        if has_negative_global:
-            for pat in ASPIRATIONAL_PATTERNS:
-                for asp_m in pat.finditer(line):
-                    asp_text = asp_m.group(0)
-                    for asp_tm in TOKEN_FIND_RE.finditer(asp_text):
-                        tok = asp_tm.group(0).rstrip(".")
+        # Capture aspirational / negative skills into low-confidence unsupported pool
+        for flag, pats in ((has_negative_global, NEGATIVE_PATTERNS), (has_aspirational_global, ASPIRATIONAL_PATTERNS)):
+            if not flag:
+                continue
+            for pat in pats:
+                for neg_m in pat.finditer(line):
+                    neg_text = neg_m.group(0)
+                    for neg_tm in TOKEN_FIND_RE.finditer(neg_text):
+                        tok = neg_tm.group(0).rstrip(".")
                         tok_lower = tok.lower()
                         if tok_lower in CANONICAL_SKILL_MAP:
                             c_name = CANONICAL_SKILL_MAP[tok_lower]
                             ev = SkillEvidence(
                                 text=line,
                                 source_section=source_section,
+                                match_type="unsupported",
                                 page=page,
-                                start=asp_m.start() + asp_tm.start(),
-                                end=asp_m.start() + asp_tm.end(),
+                                start=neg_m.start() + neg_tm.start(),
+                                end=neg_m.start() + neg_tm.end(),
                             )
                             if c_name not in low_confidence_records:
                                 low_confidence_records[c_name] = {
                                     "canonical_name": c_name,
                                     "category": _categorize_skill(c_name),
-                                    "confidence": 0.25,
+                                    "confidence": 0.20 if pats is NEGATIVE_PATTERNS else 0.25,
                                     "evidence": [ev],
                                 }
 
-        # Tokenize sanitized line without false positives from companies/verbs
+        # Tokenize sanitized line without false positives from negative/aspirational/company/verb masks
         line_tokens: List[Tuple[str, int, int]] = []
         for match in TOKEN_FIND_RE.finditer(clean_line):
             raw_t = match.group(0).rstrip(".")
@@ -251,7 +358,15 @@ def extract_skills_with_evidence(
         n = len(line_tokens)
         consumed: Set[int] = set()
 
-        def _record_match(c_name: str, raw_tok: str, s_start: int, s_end: int, is_alias: bool):
+        def _record_match(
+            c_name: str,
+            raw_tok: str,
+            s_start: int,
+            s_end: int,
+            is_alias: bool,
+            match_type: str = "explicit",
+        ):
+            is_sem = match_type == "semantic"
             conf = _compute_confidence(
                 canonical_name=c_name,
                 raw_token=raw_tok,
@@ -260,13 +375,45 @@ def extract_skills_with_evidence(
                 is_prose=line_is_prose,
                 is_negative_context=False,
                 is_exact_alias=is_alias,
+                is_semantic=is_sem,
             )
+
+            # Align offsets back onto raw `line` when possible
+            real_start = line.lower().find(raw_tok.lower())
+            if real_start != -1:
+                ev_start, ev_end = real_start, real_start + len(raw_tok)
+            else:
+                ev_start, ev_end = s_start, s_end
+
+            grounded = _is_grounded_in_corpus(line, raw_full_text)
+            final_match_type = match_type if grounded else "unsupported"
+            if not grounded:
+                ev = SkillEvidence(
+                    text=line,
+                    source_section=source_section,
+                    match_type="unsupported",
+                    page=page,
+                    start=ev_start,
+                    end=ev_end,
+                )
+                low_confidence_records.setdefault(
+                    c_name,
+                    {
+                        "canonical_name": c_name,
+                        "category": _categorize_skill(c_name),
+                        "confidence": 0.25,
+                        "evidence": [ev],
+                    },
+                )
+                return
+
             ev = SkillEvidence(
                 text=line,
                 source_section=source_section,
+                match_type=final_match_type,  # type: ignore[arg-type]
                 page=page,
-                start=s_start,
-                end=s_end,
+                start=ev_start,
+                end=ev_end,
             )
             if c_name not in candidate_records:
                 candidate_records[c_name] = {
@@ -280,7 +427,12 @@ def extract_skills_with_evidence(
                 if conf > rec["confidence"]:
                     rec["confidence"] = conf
                 if len(rec["evidence"]) < 5:
-                    rec["evidence"].append(ev)
+                    # Avoid identical duplicate evidence entries on same span
+                    if not any(
+                        e.text == ev.text and e.start == ev.start and e.match_type == ev.match_type
+                        for e in rec["evidence"]
+                    ):
+                        rec["evidence"].append(ev)
 
         # Step 1: Trigrams
         for i in range(n - 2):
@@ -290,7 +442,8 @@ def extract_skills_with_evidence(
             phrase = f"{t0} {t1} {t2}".lower()
             if phrase in CANONICAL_SKILL_MAP:
                 c_name = CANONICAL_SKILL_MAP[phrase]
-                _record_match(c_name, phrase, s_start, s_end, is_alias=True)
+                m_type = "alias" if phrase != c_name.lower() else "explicit"
+                _record_match(c_name, phrase, s_start, s_end, is_alias=True, match_type=m_type)
                 consumed.update({i, i + 1, i + 2})
 
         # Step 2: Bigrams (space-separated and hyphenated compound tools e.g. 'Tree-sitter', 'Scikit-Learn')
@@ -307,7 +460,8 @@ def extract_skills_with_evidence(
             )
             if matched_phrase:
                 c_name = CANONICAL_SKILL_MAP[matched_phrase]
-                _record_match(c_name, matched_phrase, s_start, s_end, is_alias=True)
+                m_type = "alias" if matched_phrase != c_name.lower() else "explicit"
+                _record_match(c_name, matched_phrase, s_start, s_end, is_alias=True, match_type=m_type)
                 consumed.update({i, i + 1})
 
         # Step 3: Unigrams
@@ -336,7 +490,25 @@ def extract_skills_with_evidence(
             if token_lower in CANONICAL_SKILL_MAP:
                 c_name = CANONICAL_SKILL_MAP[token_lower]
                 is_alias_match = token.lower() != c_name.lower()
-                _record_match(c_name, token, s_start, s_end, is_alias=is_alias_match)
+                m_type = "alias" if is_alias_match else "explicit"
+                _record_match(c_name, token, s_start, s_end, is_alias=is_alias_match, match_type=m_type)
+
+        # Step 4: Controlled Semantic Capability Extraction on sanitized prose
+        if use_semantic and clean_line.strip():
+            for sem_skill, _sem_cat, patterns in SEMANTIC_CAPABILITY_RULES:
+                for sem_pat in patterns:
+                    sem_m = sem_pat.search(clean_line)
+                    if sem_m:
+                        matched_span_text = sem_m.group(0)
+                        _record_match(
+                            sem_skill,
+                            matched_span_text,
+                            sem_m.start(),
+                            sem_m.end(),
+                            is_alias=False,
+                            match_type="semantic",
+                        )
+                        break
 
     accepted_list: List[Skill] = []
     low_conf_list: List[Skill] = []

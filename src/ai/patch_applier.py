@@ -14,6 +14,7 @@ from pydantic import HttpUrl
 from src.ai.openai_repair_client import DEFAULT_OPENAI_MODEL, EntityPatch, RepairResponse
 from src.ai.repair_planner import RepairRequest
 from src.domain_models import CanonicalResume, Education, Experience, Grade, Project, Skill, SkillEvidence
+from src.schemas import AISuggestionAuditEntry
 
 
 def _apply_field_to_object(obj: Any, field_name: str, value: Any) -> bool:
@@ -44,8 +45,11 @@ def apply_patches(
     """
     validation_errors = validation_errors or []
     accepted_fields_log: List[Dict[str, Any]] = []
+    audit_entries: List[Dict[str, Any]] = []
+    manual_review_fields: List[str] = list(canonical_resume.metadata.get("manual_review_fields", []))
     evidence_spans: List[str] = []
     confidences: List[float] = []
+    corpus_low = (repair_request.original_text or repair_request.source_context or "").lower()
 
     profile = canonical_resume.profile
     contact = profile.contact
@@ -58,6 +62,9 @@ def apply_patches(
         }
     else:
         authorized_keys = set()
+
+    # Pre-create containers keyed by (entity_type, entity_index) when action == "create"
+    created_entities: Dict[tuple, Any] = {}
 
     for entity in accepted_patches:
         e_type = entity.entity_type
@@ -98,13 +105,20 @@ def apply_patches(
                         applied = True
                     else:
                         applied = _apply_field_to_object(edu, f_name, val)
+                    if applied and fp.evidence and not edu.source_evidence:
+                        edu.source_evidence = fp.evidence
                 elif entity.action == "create":
-                    new_edu = Education(
-                        institution=str(val) if f_name == "institution" else None,
-                        degree=str(val) if f_name == "degree" else None,
-                    )
-                    canonical_resume.education.append(new_edu)
-                    applied = True
+                    key = ("education", e_idx)
+                    if key not in created_entities:
+                        created_entities[key] = Education(source_evidence=fp.evidence or None)
+                        canonical_resume.education.append(created_entities[key])
+                    edu = created_entities[key]
+                    if f_name == "grade" and isinstance(val, (str, dict)):
+                        raw_g = val if isinstance(val, str) else str(val.get("raw", ""))
+                        edu.grade = Grade(raw=raw_g)
+                        applied = True
+                    else:
+                        applied = _apply_field_to_object(edu, f_name, val)
 
             # -----------------------------------------------------
             # 3. Experience Patches
@@ -122,15 +136,24 @@ def apply_patches(
                         applied = True
                     else:
                         applied = _apply_field_to_object(exp, f_name, val)
+                    if applied and fp.evidence and not exp.source_evidence:
+                        exp.source_evidence = fp.evidence
                 elif entity.action == "create" or (e_idx is not None and e_idx >= len(canonical_resume.experience)):
-                    # Promote from unresolved block
-                    new_exp = Experience(
-                        company=str(val) if f_name == "company" else None,
-                        role=str(val) if f_name == "role" else None,
-                        confidence=fp.confidence,
-                    )
-                    canonical_resume.experience.append(new_exp)
-                    applied = True
+                    key = ("experience", e_idx)
+                    if key not in created_entities:
+                        created_entities[key] = Experience(confidence=fp.confidence, source_evidence=fp.evidence or None)
+                        canonical_resume.experience.append(created_entities[key])
+                    exp = created_entities[key]
+                    if f_name == "technologies":
+                        tech_list = [t.strip() for t in val.split(",") if t.strip()] if isinstance(val, str) else list(val or [])
+                        seen = {t.lower() for t in exp.technologies}
+                        for t in tech_list:
+                            if t and t.lower() not in seen:
+                                exp.technologies.append(t)
+                                seen.add(t.lower())
+                        applied = True
+                    else:
+                        applied = _apply_field_to_object(exp, f_name, val)
 
             # -----------------------------------------------------
             # 4. Project Patches
@@ -146,15 +169,32 @@ def apply_patches(
                                 proj.technologies.append(t)
                                 seen.add(t.lower())
                         applied = True
+                    elif f_name in ("title", "name"):
+                        proj.title = str(val)
+                        applied = True
                     else:
                         applied = _apply_field_to_object(proj, f_name, val)
+                    if applied and fp.evidence and not proj.source_evidence:
+                        proj.source_evidence = fp.evidence
                 elif entity.action == "create" or (e_idx is not None and e_idx >= len(canonical_resume.projects)):
-                    new_proj = Project(
-                        title=str(val) if f_name in ("title", "name") else None,
-                        confidence=fp.confidence,
-                    )
-                    canonical_resume.projects.append(new_proj)
-                    applied = True
+                    key = ("project", e_idx)
+                    if key not in created_entities:
+                        created_entities[key] = Project(confidence=fp.confidence, source_evidence=fp.evidence or None)
+                        canonical_resume.projects.append(created_entities[key])
+                    proj = created_entities[key]
+                    if f_name == "technologies":
+                        tech_list = [t.strip() for t in val.split(",") if t.strip()] if isinstance(val, str) else list(val or [])
+                        seen = {t.lower() for t in proj.technologies}
+                        for t in tech_list:
+                            if t and t.lower() not in seen:
+                                proj.technologies.append(t)
+                                seen.add(t.lower())
+                        applied = True
+                    elif f_name in ("title", "name"):
+                        proj.title = str(val)
+                        applied = True
+                    else:
+                        applied = _apply_field_to_object(proj, f_name, val)
 
             # -----------------------------------------------------
             # 5. Skill Patches
@@ -162,11 +202,12 @@ def apply_patches(
             elif e_type == "skill":
                 if f_name == "canonical_name":
                     skill_name = str(val).strip()
-                    # Check if already in skills
                     existing_skill = next((s for s in canonical_resume.skills if s.canonical_name.lower() == skill_name.lower()), None)
                     if existing_skill:
                         if fp.confidence > existing_skill.confidence:
                             existing_skill.confidence = fp.confidence
+                        if fp.evidence and not existing_skill.evidence:
+                            existing_skill.evidence.append(SkillEvidence(text=fp.evidence, source_section="skills"))
                         applied = True
                     else:
                         new_sk = Skill(
@@ -178,26 +219,66 @@ def apply_patches(
                         applied = True
 
             if applied:
-                accepted_fields_log.append({
+                ev_low = (fp.evidence or "").strip().lower()
+                is_exact_ev = bool(ev_low and corpus_low and ev_low in corpus_low)
+                ev_strength = "exact" if is_exact_ev else ("contextual" if ev_low else "none")
+                # Never treat high confidence alone as proof without exact evidence grounding
+                needs_manual_review = (not is_exact_ev) or (fp.confidence < 0.85) or (f_name in ("description", "summary"))
+                path_label = f"profile.{f_name}" if e_type == "profile" else f"{'projects' if e_type == 'project' else e_type}[{e_idx}].{f_name}"
+                if needs_manual_review and path_label not in manual_review_fields:
+                    manual_review_fields.append(path_label)
+
+                field_entry = {
                     "entity_type": e_type,
                     "entity_index": e_idx,
                     "field": f_name,
                     "value": str(val) if not isinstance(val, (int, float, bool, list, dict)) else val,
                     "confidence": fp.confidence,
                     "evidence": fp.evidence,
-                })
+                    "evidence_strength": ev_strength,
+                    "manual_review_required": needs_manual_review,
+                }
+                accepted_fields_log.append(field_entry)
+                audit_entries.append(
+                    AISuggestionAuditEntry(
+                        repair_id=repair_response.repair_id,
+                        entity_type=e_type,
+                        entity_index=e_idx,
+                        field=f_name,
+                        proposed_value=field_entry["value"],
+                        status="accepted",
+                        confidence=fp.confidence,
+                        evidence=fp.evidence,
+                        evidence_strength=ev_strength,
+                        manual_review_required=needs_manual_review,
+                    ).model_dump()
+                )
 
-    # Prepare rejected fields summary
-    rejected_fields_log: List[Dict[str, Any]] = [
-        {
+    # Prepare rejected fields summary and audit entries
+    rejected_fields_log: List[Dict[str, Any]] = []
+    for err in validation_errors:
+        rej_entry = {
             "entity_type": err.get("entity_type"),
             "entity_index": err.get("entity_index"),
             "field": err.get("field"),
             "value": err.get("value"),
             "reason": err.get("reason"),
         }
-        for err in validation_errors
-    ]
+        rejected_fields_log.append(rej_entry)
+        audit_entries.append(
+            AISuggestionAuditEntry(
+                repair_id=repair_response.repair_id,
+                entity_type=str(err.get("entity_type") or "unknown"),
+                entity_index=err.get("entity_index"),
+                field=str(err.get("field") or ""),
+                proposed_value=err.get("value"),
+                status="rejected",
+                confidence=err.get("confidence"),
+                evidence=err.get("evidence"),
+                rejection_reason=err.get("reason"),
+                manual_review_required=True,
+            ).model_dump()
+        )
 
     avg_ai_confidence = round(sum(confidences) / len(confidences), 2) if confidences else 0.0
 
@@ -208,6 +289,7 @@ def apply_patches(
         "targets": [t.model_dump() for t in repair_request.targets],
         "accepted_fields": accepted_fields_log,
         "rejected_fields": rejected_fields_log,
+        "audit_trail": audit_entries,
         "ai_confidence": avg_ai_confidence,
         "evidence_spans": evidence_spans,
         "validation_errors": validation_errors,
@@ -218,6 +300,8 @@ def apply_patches(
 
     ai_repairs = canonical_resume.metadata.setdefault("ai_repairs", [])
     ai_repairs.append(repair_record)
+    canonical_resume.metadata.setdefault("ai_audit_trail", []).extend(audit_entries)
+    canonical_resume.metadata["manual_review_fields"] = manual_review_fields
 
     # Set ai_used = true ONLY when at least one patch is accepted
     has_accepted = len(accepted_fields_log) > 0

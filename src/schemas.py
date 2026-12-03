@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
 
 
@@ -20,9 +20,12 @@ class EducationItem(BaseModel):
     start_date: Optional[str] = None
     end_date: Optional[str] = None
     grade_or_gpa: Optional[str] = None
+    source_evidence: Optional[str] = None
 
 class TechnicalSkills(BaseModel):
     technologies: List[str] = Field(default_factory=list)
+    skill_evidence: Dict[str, str] = Field(default_factory=dict)
+    skill_details: List[Dict[str, Any]] = Field(default_factory=list)
 
 class Project(BaseModel):
     title: Optional[str] = None
@@ -30,7 +33,10 @@ class Project(BaseModel):
     role: Optional[str] = None
     description: Optional[str] = None
     technologies: List[str] = Field(default_factory=list)
+    technology_evidence: Dict[str, List[Dict[str, Any]]] = Field(default_factory=dict)
+    low_confidence_technologies: List[Dict[str, Any]] = Field(default_factory=list)
     link: Optional[str] = None
+    source_evidence: Optional[str] = None
 
     @model_validator(mode="before")
     @classmethod
@@ -57,7 +63,10 @@ class Project(BaseModel):
                 "role": dump.get("role"),
                 "description": desc,
                 "technologies": dump.get("technologies") or [],
+                "technology_evidence": dump.get("technology_evidence") or {},
+                "low_confidence_technologies": dump.get("low_confidence_technologies") or [],
                 "link": dump.get("link"),
+                "source_evidence": dump.get("source_evidence"),
             }
         return data
 
@@ -69,6 +78,9 @@ class Experience(BaseModel):
     end_date: Optional[str] = None
     description: Optional[str] = None
     technologies: List[str] = Field(default_factory=list)
+    technology_evidence: Dict[str, List[Dict[str, Any]]] = Field(default_factory=dict)
+    low_confidence_technologies: List[Dict[str, Any]] = Field(default_factory=list)
+    source_evidence: Optional[str] = None
 
     @model_validator(mode="before")
     @classmethod
@@ -94,8 +106,27 @@ class Experience(BaseModel):
                 "end_date": dump.get("end_date"),
                 "description": desc,
                 "technologies": dump.get("technologies") or [],
+                "technology_evidence": dump.get("technology_evidence") or {},
+                "low_confidence_technologies": dump.get("low_confidence_technologies") or [],
+                "source_evidence": dump.get("source_evidence"),
             }
         return data
+
+class AISuggestionAuditEntry(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    repair_id: str
+    entity_type: str
+    entity_index: Optional[int] = None
+    field: str
+    proposed_value: Any = None
+    status: Literal["accepted", "rejected"]
+    confidence: Optional[float] = None
+    evidence: Optional[str] = None
+    evidence_strength: Optional[str] = None
+    rejection_reason: Optional[str] = None
+    manual_review_required: bool = False
+
 
 CURRENT_SCHEMA_VERSION = "2.0"
 
@@ -116,6 +147,8 @@ class Metadata(BaseModel):
     confidence: Optional[Dict[str, float]] = None
     unresolved_blocks: Optional[Dict[str, Any]] = None
     ai_repairs: List[Dict[str, Any]] = Field(default_factory=list)
+    ai_audit_trail: List[Dict[str, Any]] = Field(default_factory=list)
+    manual_review_fields: List[str] = Field(default_factory=list)
     is_scanned_pdf: bool = False
     scanned_pages: List[int] = Field(default_factory=list)
     ocr_applied: bool = False

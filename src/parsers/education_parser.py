@@ -368,6 +368,7 @@ def parse_education_section(education_text: str) -> List[EducationItem]:
                 start_date=start_d,
                 end_date=end_d,
                 grade_or_gpa=grade_val,
+                source_evidence="\n".join(blk.raw_lines) if blk.raw_lines else None,
             )
         )
 

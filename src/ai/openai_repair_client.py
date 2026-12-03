@@ -10,13 +10,44 @@ from __future__ import annotations
 import json
 import logging
 import os
+from pathlib import Path
+import re
 import time
 from typing import Any, Dict, List, Literal, Optional
+from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.ai.repair_planner import RepairRequest
 
 logger = logging.getLogger(__name__)
+
+# Load local .env for development without overriding host/Render environment variables
+load_dotenv(Path(__file__).resolve().parent.parent.parent / ".env", override=False)
+
+_SECRET_PATTERNS = (
+    re.compile(r"\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{8,}\b"),
+    re.compile(r"(Bearer\s+)[A-Za-z0-9._-]{8,}", re.IGNORECASE),
+    re.compile(r"(OPENAI_API_KEY\s*=\s*)(\S+)", re.IGNORECASE),
+)
+
+
+def normalize_api_key(raw_key: Optional[str]) -> Optional[str]:
+    """Return stripped non-empty API key or None."""
+    if not isinstance(raw_key, str):
+        return None
+    cleaned = raw_key.strip()
+    return cleaned or None
+
+
+def sanitize_secret_text(message: Optional[str]) -> str:
+    """Redact API keys or bearer tokens from logs, metrics, and error messages."""
+    if not message:
+        return ""
+    sanitized = str(message)
+    sanitized = _SECRET_PATTERNS[0].sub("[REDACTED_API_KEY]", sanitized)
+    sanitized = _SECRET_PATTERNS[1].sub(r"\1[REDACTED]", sanitized)
+    sanitized = _SECRET_PATTERNS[2].sub(r"\1[REDACTED]", sanitized)
+    return sanitized
 
 try:
     from openai import OpenAI
@@ -71,8 +102,8 @@ class OpenAIRepairClient:
         model_name: Optional[str] = None,
         client: Optional[Any] = None,
     ):
-        self.api_key = api_key or os.getenv("OPENAI_API_KEY")
-        self.model_name = model_name or os.getenv("OPENAI_MODEL") or DEFAULT_OPENAI_MODEL
+        self.api_key = normalize_api_key(api_key) or normalize_api_key(os.getenv("OPENAI_API_KEY"))
+        self.model_name = (model_name or os.getenv("OPENAI_MODEL") or DEFAULT_OPENAI_MODEL).strip() or DEFAULT_OPENAI_MODEL
 
         if client is not None:
             self.client = client
@@ -80,6 +111,9 @@ class OpenAIRepairClient:
             self.client = OpenAI(api_key=self.api_key)
         else:
             self.client = None
+
+    def __repr__(self) -> str:
+        return f"OpenAIRepairClient(model={self.model_name!r}, configured={self.is_available()})"
 
     def is_available(self) -> bool:
         return self.client is not None
@@ -98,7 +132,7 @@ class OpenAIRepairClient:
                 unresolved=[
                     UnresolvedItem(
                         field="__ai_client__",
-                        reason="OpenAI client unavailable or OPENAI_API_KEY not configured",
+                        reason="OpenAI client unavailable: backend AI is not configured",
                     )
                 ],
             )
@@ -151,7 +185,7 @@ class OpenAIRepairClient:
 
             except Exception as exc:
                 last_error = exc
-                err_msg = str(exc)
+                err_msg = sanitize_secret_text(str(exc))
                 err_low = err_msg.lower()
                 logger.warning("OpenAI repair attempt %d failed: %s", attempt + 1, err_msg)
 
@@ -172,7 +206,7 @@ class OpenAIRepairClient:
             unresolved=[
                 UnresolvedItem(
                     field="__ai_client__",
-                    reason=f"Repair failed safely: {type(last_error).__name__}: {str(last_error)}",
+                    reason=f"Repair failed safely: {type(last_error).__name__}: {sanitize_secret_text(str(last_error))}",
                 )
             ],
             latency_ms=round((time.perf_counter() - t_start) * 1000, 2),

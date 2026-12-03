@@ -16,8 +16,10 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+from dotenv import load_dotenv
+
 from src.adapters.legacy_resume_adapter import LegacyResumeAdapter
-from src.ai.openai_repair_client import OpenAIRepairClient
+from src.ai.openai_repair_client import OpenAIRepairClient, normalize_api_key, sanitize_secret_text
 from src.ai.patch_applier import apply_patches
 from src.ai.repair_planner import RepairPlanner
 from src.ai.repair_validator import RepairValidator
@@ -44,6 +46,9 @@ from src.schemas import CURRENT_SCHEMA_VERSION, Experience, Metadata, Project, R
 from src.validation.resume_validator import validate_resume
 
 logger = logging.getLogger(__name__)
+
+# Load local .env for development without overriding host/Render environment variables
+load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
 
 _PLACEHOLDER_COMPANIES = {"", "unknown company", "unknown", "n/a", "not specified"}
 _PLACEHOLDER_PROJECTS = {"", "untitled project", "untitled", "project", "key projects"}
@@ -91,9 +96,38 @@ class ResumeParserOrchestrator:
         repair_client: Optional[OpenAIRepairClient] = None,
     ) -> None:
         self.default_mode = default_mode
-        self.openai_api_key = openai_api_key or gemini_api_key or os.getenv("OPENAI_API_KEY")
+        self.openai_api_key = (
+            normalize_api_key(openai_api_key)
+            or normalize_api_key(gemini_api_key)
+            or normalize_api_key(os.getenv("OPENAI_API_KEY"))
+        )
         self.llm_parser = ResumeLLMParser(api_key=self.openai_api_key)
         self.repair_client = repair_client or OpenAIRepairClient(api_key=self.openai_api_key)
+
+    def __repr__(self) -> str:
+        status = self.get_ai_config_status()
+        return (
+            f"ResumeParserOrchestrator(default_mode={self.default_mode.value!r}, "
+            f"ai_configured={status['ai_configured']})"
+        )
+
+    def get_ai_config_status(self) -> Dict[str, Any]:
+        """Return safe, non-sensitive backend AI configuration status (never exposes keys)."""
+        repair_ready = bool(self.repair_client and self.repair_client.is_available())
+        llm_ready = bool(self.llm_parser and self.llm_parser.is_available())
+        ai_configured = repair_ready or llm_ready
+        return {
+            "ai_configured": ai_configured,
+            "repair_client_ready": repair_ready,
+            "llm_parser_ready": llm_ready,
+            "effective_mode": (
+                ProcessingMode.HYBRID_ACCURATE.value
+                if ai_configured
+                else ProcessingMode.LOCAL_FAST.value
+            ),
+            "fallback_mode": ProcessingMode.LOCAL_FAST.value,
+            "config_source": "backend_env",
+        }
 
     def extract_document_data(
         self, file_path_or_bytes: Union[str, Path, bytes], filename: str
@@ -277,8 +311,11 @@ class ResumeParserOrchestrator:
         """
         start_time = time.perf_counter()
         active_mode = mode or self.default_mode
+        ai_status = self.get_ai_config_status()
         metrics: Dict[str, Any] = {
             "mode": active_mode.value,
+            "effective_mode": ProcessingMode.LOCAL_FAST.value,
+            "ai_configured": ai_status["ai_configured"],
             "ai_invoked": False,
             "timings_ms": {},
         }
@@ -531,6 +568,15 @@ class ResumeParserOrchestrator:
 
             # If legacy llm_parser was explicitly mocked by a unit test, use mock llm
             is_mock_llm = hasattr(self, "llm_parser") and "Mock" in type(self.llm_parser).__name__
+            repair_available = bool(self.repair_client and self.repair_client.is_available())
+
+            if is_mock_llm or repair_available:
+                metrics["ai_configured"] = True
+                metrics["effective_mode"] = ProcessingMode.HYBRID_ACCURATE.value
+            else:
+                metrics["ai_configured"] = False
+                metrics["effective_mode"] = ProcessingMode.LOCAL_FAST.value
+                metrics["ai_fallback_reason"] = "openai_api_key_not_configured"
 
             if is_mock_llm:
                 if self._should_trigger_ai(output.experience, output.projects, sections):
@@ -561,11 +607,12 @@ class ResumeParserOrchestrator:
                             section_confidences=output.metadata.confidence,
                         )
                     except Exception as exc:
-                        logger.warning("Targeted AI fallback failed: %s. Preserving local extraction.", exc)
-                        metrics["ai_error"] = str(exc)
+                        err_msg = sanitize_secret_text(str(exc))
+                        logger.warning("Targeted AI fallback failed: %s. Preserving local extraction.", err_msg)
+                        metrics["ai_error"] = err_msg
             else:
                 repair_req = RepairPlanner.plan_repairs(canonical, raw_full, unresolved_blocks)
-                if repair_req and repair_req.targets and self.repair_client and self.repair_client.is_available():
+                if repair_req and repair_req.targets and repair_available:
                     try:
                         repair_resp = self.repair_client.repair(repair_req)
                         accepted_patches, val_errors = RepairValidator.validate(repair_resp, repair_req)
@@ -582,8 +629,9 @@ class ResumeParserOrchestrator:
                             section_confidences=output.metadata.confidence,
                         )
                     except Exception as exc:
-                        logger.warning("Targeted AI repair failed: %s. Preserving local extraction.", exc)
-                        metrics["ai_error"] = str(exc)
+                        err_msg = sanitize_secret_text(str(exc))
+                        logger.warning("Targeted AI repair failed: %s. Preserving local extraction.", err_msg)
+                        metrics["ai_error"] = err_msg
 
             output.metadata.ai_called_for_projects_or_experience = ai_called
             output.metadata.ai_used = ai_used
@@ -631,6 +679,14 @@ class ResumeParserOrchestrator:
             "issues_count": len(final_val.issues),
             "latency_ms": final_val.latency_ms,
         }
+        ai_status_payload: Dict[str, Any] = {
+            "ai_configured": bool(metrics.get("ai_configured", False)),
+            "effective_mode": metrics.get("effective_mode", ProcessingMode.LOCAL_FAST.value),
+            "ai_invoked": bool(metrics.get("ai_invoked", False)),
+        }
+        if metrics.get("ai_fallback_reason"):
+            ai_status_payload["ai_fallback_reason"] = metrics["ai_fallback_reason"]
+
         metrics["structured_response"] = {
             "normalized_resume": norm_resume,
             "normalization_report": norm_report,
@@ -638,6 +694,7 @@ class ResumeParserOrchestrator:
             "confidence": final_val.confidence_breakdown,
             "ai_repairs": output.metadata.ai_repairs,
             "ai_audit_trail": output.metadata.ai_audit_trail,
+            "ai_status": ai_status_payload,
             "manual_review_fields": output.metadata.manual_review_fields,
         }
 

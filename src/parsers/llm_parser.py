@@ -1,16 +1,19 @@
 import logging
 import os
+from pathlib import Path
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
+from src.ai.openai_repair_client import normalize_api_key, sanitize_secret_text
 from src.schemas import Experience, Project, ResumeOutput
 
 logger = logging.getLogger(__name__)
 
-load_dotenv()
+# Load local .env for development without overriding host/Render environment variables
+load_dotenv(Path(__file__).resolve().parent.parent.parent / ".env", override=False)
 
 try:
     from openai import OpenAI
@@ -43,12 +46,15 @@ class TargetedAIOutput(BaseModel):
 
 class ResumeLLMParser:
     def __init__(self, api_key: Optional[str] = None, model_name: Optional[str] = None):
-        self.api_key = api_key or os.getenv("OPENAI_API_KEY")
-        self.model_name = model_name or os.getenv("OPENAI_MODEL") or DEFAULT_OPENAI_MODEL
+        self.api_key = normalize_api_key(api_key) or normalize_api_key(os.getenv("OPENAI_API_KEY"))
+        self.model_name = (model_name or os.getenv("OPENAI_MODEL") or DEFAULT_OPENAI_MODEL).strip() or DEFAULT_OPENAI_MODEL
         if OPENAI_AVAILABLE and self.api_key and OpenAI is not None:
             self.client = OpenAI(api_key=self.api_key)
         else:
             self.client = None
+
+    def __repr__(self) -> str:
+        return f"ResumeLLMParser(model={self.model_name!r}, configured={self.is_available()})"
 
     def is_available(self) -> bool:
         return self.client is not None
@@ -81,7 +87,9 @@ class ResumeLLMParser:
         from the profile header text.
         """
         if not self.client:
-            raise ValueError("OpenAI client is not initialized. Please provide an OPENAI_API_KEY.")
+            raise ValueError(
+                "OpenAI client is not initialized. Backend OPENAI_API_KEY is not configured in server environment."
+            )
 
         fields_guidance = ""
         if missing_profile_fields:
@@ -134,7 +142,9 @@ Extraction Schema:
 
     def parse_resume_full(self, resume_text: str, metadata_defaults: dict) -> ResumeOutput:
         if not self.client:
-            raise ValueError("OpenAI client is not initialized. Please provide an OPENAI_API_KEY.")
+            raise ValueError(
+                "OpenAI client is not initialized. Backend OPENAI_API_KEY is not configured in server environment."
+            )
 
         prompt = f"""You are an expert resume parsing engine.
 Analyze the raw resume text below and extract all entities strictly into the specified JSON format.
@@ -215,5 +225,5 @@ Only return pure JSON. Do not fabricate or invent facts not present in the text.
             validated = TargetedAIOutput.model_validate_json(raw_json)
             return validated.model_dump()
         except Exception as e:
-            logger.error(f"Error in parse_targeted_sections: {e}")
+            logger.error("Error in parse_targeted_sections: %s", sanitize_secret_text(str(e)))
             return {}

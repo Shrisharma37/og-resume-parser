@@ -9,8 +9,9 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from dotenv import load_dotenv
-load_dotenv(os.path.join(BASE_DIR, ".env"))
+load_dotenv(os.path.join(BASE_DIR, ".env"), override=False)
 
+from src.ai.openai_repair_client import sanitize_secret_text
 from src.orchestrator import ResumeParserOrchestrator
 from src.database import MongoDBClient, upload_resume_data
 
@@ -82,20 +83,15 @@ st.markdown(
 st.title("📄 Smart AI Resume Parser")
 st.caption("Upload any PDF or DOCX resume to extract structured data into standard JSON format.")
 
-# API Key check (fallback input in expander if not found in environment)
-api_key = os.getenv("OPENAI_API_KEY")
-if not api_key:
-    with st.expander("⚙️ OpenAI API Configuration", expanded=True):
-        user_key = st.text_input("Enter OpenAI API Key", type="password", help="Enter your OpenAI API key if not configured in environment variables (e.g. Render OPENAI_API_KEY).")
-        if user_key:
-            os.environ["OPENAI_API_KEY"] = user_key
-            api_key = user_key
-            st.session_state.pop("orchestrator", None)
-            st.rerun()
-
-# Initialize orchestrator in session state
+# Initialize backend orchestrator in session state (AI configuration is backend-managed only)
 if "orchestrator" not in st.session_state:
     st.session_state.orchestrator = ResumeParserOrchestrator()
+
+ai_status = st.session_state.orchestrator.get_ai_config_status()
+if ai_status.get("ai_configured"):
+    st.caption("Pipeline Mode: Hybrid AI Repair enabled (backend-configured).")
+else:
+    st.caption("Pipeline Mode: Deterministic Local Fast mode (backend AI repair inactive).")
 
 # Initialize MongoDB connection safely
 if "mongo_client" not in st.session_state:
@@ -138,7 +134,7 @@ with nav_tab1:
                     result = st.session_state.orchestrator.process_file(
                         file_bytes=file_bytes,
                         filename=uploaded_file.name,
-                        use_ai=True
+                        use_ai=bool(ai_status.get("ai_configured"))
                     )
                     elapsed = time.time() - start_time
                     st.session_state["parsed_result"] = result.model_dump()
@@ -153,7 +149,7 @@ with nav_tab1:
                             st.toast(f"Saved to MongoDB ({upload_info['action']})", icon="✅")
 
                 except Exception as e:
-                    st.error(f"Failed to parse resume: {str(e)}")
+                    st.error(f"Failed to parse resume: {sanitize_secret_text(str(e))}")
 
         if "last_upload" in st.session_state and st.session_state.get("last_upload"):
             up = st.session_state["last_upload"]

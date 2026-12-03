@@ -155,9 +155,16 @@ def _is_blocked_skill_phrase(text: str) -> bool:
     )
 
 
-def _find_line_evidence(token: str, raw_lines: List[str], fallback: str) -> str:
+def _find_line_evidence(token: str, raw_lines: List[str], highlights: List[str], fallback: str) -> str:
+    """Finds supporting line evidence from body/highlight/tech lines rather than the project title alone."""
     tok_low = token.strip().lower()
-    for ln in raw_lines:
+    for hl in highlights:
+        if tok_low and tok_low in hl.lower():
+            return hl.strip()
+    non_title_lines = raw_lines[1:] if len(raw_lines) > 1 else [
+        ln for ln in raw_lines if "|" in ln or TECH_DELIM_RE.search(ln)
+    ]
+    for ln in non_title_lines:
         if tok_low and tok_low in ln.lower():
             return ln.strip()
     return fallback
@@ -198,7 +205,7 @@ def _enrich_project_technologies(proj: Project) -> List[str]:
                     "evidence": [{"text": clean, "source_section": "projects", "match_type": "unsupported"}],
                 })
             continue
-        ev_line = _find_line_evidence(clean, proj.raw_lines, clean)
+        ev_line = _find_line_evidence(clean, proj.raw_lines, proj.highlights, clean)
         if _is_blocked_skill_phrase(ev_line):
             if low not in low_seen:
                 low_seen.add(low)
@@ -352,10 +359,45 @@ def _compute_project_confidence(
     return max(0.0, min(1.0, round(score, 2)))
 
 
+def _is_standalone_project_title(
+    line: str,
+    current_candidate: Optional[ProjectCandidate],
+    saw_blank_line: bool,
+) -> bool:
+    """
+    Detects standalone un-delimited project headings (e.g. 'Project B', 'CodeLint',
+    'OrderHub') following an already-populated project block so the prior project's
+    bullet description does not absorb the next project's title.
+    """
+    if current_candidate is None or not current_candidate.name:
+        return False
+    if not (current_candidate.highlights or current_candidate.role or current_candidate.technologies):
+        return False
+
+    s = line.strip()
+    if not s or s.endswith(".") or s[0].islower() or s[0] in {",", ";", ")", "]", "}", "-", "—", "–", "/"}:
+        return False
+    if _looks_like_project_sentence(s):
+        return False
+    if _URL_RE.fullmatch(s) or _ROLE_LINE_RE.match(s) or TECH_DELIM_RE.search(s):
+        return False
+
+    words = s.split()
+    if not (1 <= len(words) <= 6) or len(s) > 70:
+        return False
+
+    prev_finished = bool(
+        current_candidate.highlights
+        and current_candidate.highlights[-1].rstrip().endswith((".", "!", "?"))
+    )
+    return saw_blank_line or prev_finished
+
+
 def _is_project_bullet_continuation(
     line: str,
     last_was_bullet: bool,
     has_highlights: bool,
+    prev_highlight: str = "",
 ) -> bool:
     """Detects whether an unbulleted line is a wrapped continuation of preceding project bullet."""
     if not (last_was_bullet and has_highlights):
@@ -368,6 +410,8 @@ def _is_project_bullet_continuation(
         return True
     if line[0] in {",", ";", ")", "]", "}", "-", "—", "–", "/"}:
         return True
+    if prev_highlight and prev_highlight.rstrip().endswith((".", "!", "?")):
+        return False
     if len(line.split()) <= 8 and not any(sep in line for sep in (" | ", " - ", " – ")):
         return True
     return False
@@ -384,12 +428,19 @@ def parse_projects_candidates(
     if not raw_text or not raw_text.strip():
         return [], []
 
-    lines = [line.strip() for line in raw_text.splitlines() if line.strip()]
+    raw_lines_all = raw_text.splitlines()
     raw_candidates: List[ProjectCandidate] = []
     current_candidate: Optional[ProjectCandidate] = None
     last_was_bullet = False
+    saw_blank_line = False
 
-    for line in lines:
+    for raw_ln in raw_lines_all:
+        line = raw_ln.strip()
+        if not line:
+            saw_blank_line = True
+            continue
+        was_blank_before = saw_blank_line
+        saw_blank_line = False
         date_range = extract_date_range(line)
         is_bullet = bool(BULLET_RE.match(line))
         clean_text = BULLET_RE.sub("", line).strip()
@@ -489,6 +540,8 @@ def parse_projects_candidates(
             starts_new_project = True
         elif current_candidate.name and (current_candidate.highlights or current_candidate.role) and _looks_like_project_header(line):
             starts_new_project = True
+        elif _is_standalone_project_title(line, current_candidate, was_blank_before):
+            starts_new_project = True
 
         if starts_new_project:
             if current_candidate:
@@ -520,7 +573,8 @@ def parse_projects_candidates(
             last_was_bullet = False
         else:
             current_candidate.raw_lines.append(line)
-            if _is_project_bullet_continuation(line, last_was_bullet, bool(current_candidate.highlights)):
+            prev_h = current_candidate.highlights[-1] if current_candidate.highlights else ""
+            if _is_project_bullet_continuation(line, last_was_bullet, bool(current_candidate.highlights), prev_h):
                 current_candidate.highlights[-1] = f"{current_candidate.highlights[-1]} {line}"
             else:
                 current_candidate.highlights.append(line)

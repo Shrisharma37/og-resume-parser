@@ -698,6 +698,40 @@ def validate_semantic(
                         )
                     )
 
+    # 4b. Experience technology isolation check (equivalent check when description is present)
+    for idx, exp in enumerate(legacy.experience):
+        if not exp.technologies or not (exp.description or "").strip():
+            continue
+        exp_blob = f"{exp.role or ''} {exp.company or ''} {exp.description or ''}".lower()
+        for tech in exp.technologies:
+            t_low = tech.strip().lower()
+            if len(t_low) >= 4 and t_low not in exp_blob:
+                tech_evs = (getattr(exp, "technology_evidence", None) or {}).get(tech) or []
+                ev_hit = any(
+                    isinstance(ev, dict)
+                    and ev.get("text")
+                    and str(ev["text"]).strip().lower() in (f"{exp_blob} {(exp.source_evidence or '').lower()}")
+                    for ev in tech_evs
+                )
+                alias_hit = (
+                    ev_hit
+                    or (t_low == "retrieval-augmented generation" and "rag" in exp_blob)
+                    or (t_low == "large language models" and "llm" in exp_blob)
+                    or (t_low == "natural language processing" and "nlp" in exp_blob)
+                    or (t_low == "computer vision" and ("cv" in exp_blob or "opencv" in exp_blob))
+                    or (t_low == "artificial intelligence" and ("ai" in exp_blob or "agent" in exp_blob))
+                )
+                if not alias_hit:
+                    issues.append(
+                        ValidationIssue(
+                            layer="semantic",
+                            severity="warning",
+                            field_path=f"experience[{idx}].technologies",
+                            message=f"Technology '{tech}' lacks local evidence in experience '{exp.role or exp.company or idx}'",
+                            value=tech,
+                        )
+                    )
+
     # 5. Completely empty resume content check (prevent empty candidate marked as validated)
     has_identity = bool(legacy.profile.full_name or legacy.profile.email or legacy.profile.phone)
     has_content = bool(

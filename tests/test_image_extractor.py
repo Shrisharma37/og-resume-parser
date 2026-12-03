@@ -62,8 +62,8 @@ def test_preprocess_image_for_ocr():
 def test_extract_text_from_image_mocked(mock_find, mock_ocr):
     mock_find.return_value = "/usr/bin/tesseract"
     sample_text = (
-        "Moksh Gupta\n"
-        "mokshguptakatni@gmail.com | +91 8878200488\n"
+        "Devansh Rao\n"
+        "candidate.sample@example.com | +91 9000000001\n"
         "Skills: Python, PyTorch, React, Docker\n"
     )
     mock_ocr.return_value = sample_text
@@ -71,8 +71,8 @@ def test_extract_text_from_image_mocked(mock_find, mock_ocr):
     img_bytes = _create_dummy_image(800, 600)
     result = extract_text_from_image(img_bytes)
 
-    assert "Moksh Gupta" in result
-    assert "+91 8878200488" in result
+    assert "Devansh Rao" in result
+    assert "+91 9000000001" in result
     assert "Python" in result
 
 

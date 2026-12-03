@@ -1,6 +1,6 @@
 """
-tests/test_moksh_regression_and_normalization.py
-Comprehensive regression suite modeled on Moksh Gupta's placement resume PDF,
+tests/test_placement_layout_regression.py
+Comprehensive regression suite modeled on a multi-section placement resume PDF,
 verifying Profile/Phone/Email artifact cleanup, Education standardization & numeric CGPA/%,
 8-category Skills normalization, Project tech extraction (LangGraph, Tree-sitter, BM25),
 Virtual Internship separation, 9 clean Certifications without embedded links,
@@ -15,13 +15,13 @@ from src.schemas import EducationItem, Experience, Metadata, Profile, Project, R
 from src.validation.resume_validator import validate_resume
 
 
-def _build_moksh_pdf_bytes() -> bytes:
-    """Constructs a multi-section digital PDF reproducing Moksh Gupta's layout and edge cases."""
+def _build_sample_placement_pdf_bytes() -> bytes:
+    """Constructs a synthetic multi-section digital PDF reproducing glued-header placement layout and edge cases."""
     doc = fitz.open()
     page = doc.new_page(width=612, height=1100)
     lines = [
         "Lakshmi Narain College of Technology",
-        "+91 8878200488MOKSH GUPTA # mokshguptakatni@gmail.com",
+        "+91 9000000001DEVANSH RAO # candidate.sample@example.com",
         "",
         "SUMMARY",
         "CSE (AI & ML) student with strong foundations in machine learning, computer vision, cloud computing, and full-stack development.",
@@ -77,22 +77,22 @@ def _build_moksh_pdf_bytes() -> bytes:
             page.insert_text(fitz.Point(40, y), ln, fontsize=9)
         y += 18
 
-    # Embedded PDF link annotations matching Moksh PDF
-    page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(40, 20, 200, 35), "uri": "http://www.linkedin.com/in/moksh-gupta-905765285"})
-    page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(210, 20, 350, 35), "uri": "https://github.com/MOKSHGUPTA1406"})
-    page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(360, 20, 500, 35), "uri": "mailto:mokshguptakatni@gmail.com"})
+    # Embedded PDF link annotations matching multi-link header layout
+    page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(40, 20, 200, 35), "uri": "http://www.linkedin.com/in/candidate-sample-0001"})
+    page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(210, 20, 350, 35), "uri": "https://github.com/CANDIDATESAMPLE01"})
+    page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(360, 20, 500, 35), "uri": "mailto:candidate.sample@example.com"})
 
     pdf_bytes = doc.tobytes()
     doc.close()
     return pdf_bytes
 
 
-def test_moksh_gupta_full_regression():
-    pdf_bytes = _build_moksh_pdf_bytes()
+def test_placement_layout_full_regression():
+    pdf_bytes = _build_sample_placement_pdf_bytes()
     orch = ResumeParserOrchestrator(default_mode=ProcessingMode.LOCAL_FAST)
 
-    output, metrics = orch.parse(pdf_bytes, "7797710_Moksh Gupta.pdf", mode=ProcessingMode.LOCAL_FAST)
-    structured = orch.parse_normalized(pdf_bytes, "7797710_Moksh Gupta.pdf", mode=ProcessingMode.LOCAL_FAST)
+    output, metrics = orch.parse(pdf_bytes, "sample_placement_resume.pdf", mode=ProcessingMode.LOCAL_FAST)
+    structured = orch.parse_normalized(pdf_bytes, "sample_placement_resume.pdf", mode=ProcessingMode.LOCAL_FAST)
 
     # 1. API Response Contract check
     assert "normalized_resume" in structured
@@ -105,14 +105,14 @@ def test_moksh_gupta_full_regression():
     sem = structured["semantic_validation_report"]
 
     # 2. Profile assertions
-    assert output.profile.full_name == "Moksh Gupta"
-    assert output.profile.phone == "+91 8878200488"
-    assert output.profile.email == "mokshguptakatni@gmail.com"
-    assert "linkedin.com/in/moksh-gupta-905765285" in (output.profile.linkedin_url or "")
-    assert "github.com/mokshgupta1406" in (output.profile.github_url or "").lower()
-    assert norm["profile"]["full_name"] == "Moksh Gupta"
-    assert norm["profile"]["phone"] == "+91 8878200488"
-    assert norm["profile"]["email"] == "mokshguptakatni@gmail.com"
+    assert output.profile.full_name == "Devansh Rao"
+    assert output.profile.phone == "+91 9000000001"
+    assert output.profile.email == "candidate.sample@example.com"
+    assert "linkedin.com/in/candidate-sample-0001" in (output.profile.linkedin_url or "")
+    assert "github.com/candidatesample01" in (output.profile.github_url or "").lower()
+    assert norm["profile"]["full_name"] == "Devansh Rao"
+    assert norm["profile"]["phone"] == "+91 9000000001"
+    assert norm["profile"]["email"] == "candidate.sample@example.com"
     assert sem["field_states"].get("profile.location") == "MISSING"
 
     # 3. Education assertions

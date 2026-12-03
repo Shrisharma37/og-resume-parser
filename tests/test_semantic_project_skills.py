@@ -196,7 +196,7 @@ def test_title_only_technology_sent_to_review_not_accepted():
 def test_experience_semantic_skill_extraction_and_validation_and_mongodb_storage():
     raw_resume = (
         "Riya Verma\n"
-        "riya.verma@example.com | +91 9876543210\n\n"
+        "riya.verma@example.com | +91 9000000010\n\n"
         "SKILLS\n"
         "Python, SQL\n\n"
         "EXPERIENCE\n"

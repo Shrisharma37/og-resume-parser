@@ -199,7 +199,7 @@ def test_rejects_incorrect_company_name_mismatched_grade_and_aspirational_skill(
 def test_high_confidence_weak_evidence_requires_manual_review_and_writes_audit_trail():
     orig = (
         "Ananya Sharma\n"
-        "ananya@example.com | +91 9876543210\n"
+        "ananya@example.com | +91 9000000010\n"
         "Summary: Cloud Engineer\n"
         "Education: B.Tech, NIT Trichy, 2024\n"
         "Experience:\n"
@@ -208,7 +208,7 @@ def test_high_confidence_weak_evidence_requires_manual_review_and_writes_audit_t
     resume = CanonicalResume(
         profile=Profile(
             full_name="Ananya Sharma",
-            contact=Contact(email="ananya@example.com", phone_raw="+91 9876543210"),
+            contact=Contact(email="ananya@example.com", phone_raw="+91 9000000010"),
         ),
         education=[Education(institution="NIT Trichy", degree="B.Tech", end_date="2024")],
         experience=[Experience(company=None, role="Data Engineer", description=None, confidence=0.3)],
@@ -286,7 +286,7 @@ def test_high_confidence_weak_evidence_requires_manual_review_and_writes_audit_t
 def test_deterministic_parse_preserves_source_evidence_for_all_sections():
     raw_resume = (
         "Ananya Sharma\n"
-        "ananya.sharma@example.com | +91 9876543210\n\n"
+        "ananya.sharma@example.com | +91 9000000010\n\n"
         "EDUCATION\n"
         "NIT Trichy | B.Tech in Computer Science | 2020 - 2024 | CGPA: 8.9/10\n\n"
         "TECHNICAL SKILLS\n"

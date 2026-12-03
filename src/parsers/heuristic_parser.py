@@ -6,6 +6,7 @@ plus knowledge-base-backed profile, name, location, summary, and social-URL extr
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.parsers.education_parser import parse_education_section
@@ -141,7 +142,7 @@ def _clean_email(email: Optional[str]) -> Optional[str]:
         return None
     cleaned = email.strip().strip("<>()[]\"',;")
     # Strip glued degree/trailing keywords after known email providers
-    # e.g. mokshguptakatni@gmail.comb.tech -> mokshguptakatni@gmail.com
+    # e.g. candidate.demo@gmail.comb.tech -> candidate.demo@gmail.com
     match = re.search(
         r"^([A-Za-z0-9._%+-]+@(?:gmail|yahoo|outlook|hotmail|icloud|protonmail)\.com)(?:[a-zA-Z0-9._-]*)$",
         cleaned,
@@ -169,32 +170,51 @@ def _normalize_person_name_case(name: str) -> str:
     return cleaned
 
 
+def _trim_non_letter_edges(text: str) -> str:
+    """Trims leading/trailing non-letter characters while preserving all Unicode letters and combining marks."""
+    s = unicodedata.normalize("NFC", text.strip())
+    start = 0
+    end = len(s)
+    while start < end and not unicodedata.category(s[start]).startswith(("L", "M")):
+        start += 1
+    while end > start and not unicodedata.category(s[end - 1]).startswith(("L", "M")):
+        end -= 1
+    return s[start:end]
+
+
+_SOCIAL_URL_STRIP_RE = re.compile(
+    r"(?:https?://)?(?:www\.|[a-z]{2,3}\.)?(?:linkedin|github)\.com/\S+|https?://\S+|www\.\S+",
+    re.IGNORECASE,
+)
+
+
 def _extract_name_from_mixed_line(line: str) -> Optional[str]:
     """
-    Recovers a candidate name when PDF layout glues phone numbers, icons (#), or emails
-    onto the name line (e.g., '+91 8878200488MOKSH GUPTA # mokshguptakatni@gmail.com').
-    Does NOT salvage obviously malformed single-token names like 'Harshit@123' or 'Rahul123'.
+    Recovers a candidate name when PDF layout glues phone numbers, icons (#), emails,
+    or social profile URLs (with or without https://) onto the name line.
+    Never guesses or salvages malformed single-token names like 'User@123' or 'Dev123'.
     """
-    # Only attempt unglueing if the line genuinely contains glued contact metadata
+    lower = line.lower()
     has_glued_contact = bool(
         "@" in line
-        or "http" in line.lower()
-        or "www." in line.lower()
+        or "http" in lower
+        or "www." in lower
+        or "linkedin.com/" in lower
+        or "github.com/" in lower
         or re.search(r"(?:\+?\d{1,3}[-.\s]?)?\(?\d{3,5}\)?[-.\s]?\d{3,5}[-.\s]?\d{4,6}", line)
     )
     if not has_glued_contact:
         return None
 
     stripped = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\S*", " ", line)
-    stripped = re.sub(r"https?://\S+|www\.\S+", " ", stripped, flags=re.IGNORECASE)
+    stripped = _SOCIAL_URL_STRIP_RE.sub(" ", stripped)
     stripped = re.sub(r"(?:\+?\d{1,3}[-.\s]?)?\(?\d{2,5}\)?[-.\s]?\d{3,5}[-.\s]?\d{4,6}", " ", stripped)
     for seg in re.split(r"[#|•·/]", stripped):
-        # Strip leading/trailing glue symbols but preserve Unicode letters, spaces, hyphens, apostrophes
-        cand = normalize_whitespace_name(re.sub(r"^[^A-Za-z\u00C0-\u024F\u0900-\u097F]+|[^A-Za-z\u00C0-\u024F\u0900-\u097F]+$", "", seg))
-        if not cand or len(cand) < 3 or len(cand) > 45:
+        cand = normalize_whitespace_name(_trim_non_letter_edges(seg))
+        if not cand or len(cand) < 3 or len(cand) > 60:
             continue
         words = cand.split()
-        if not (2 <= len(words) <= 4):
+        if not (2 <= len(words) <= 5):
             continue
         if _is_non_name_line(cand):
             continue
@@ -216,7 +236,16 @@ def _extract_name(header: str) -> Optional[str]:
             break  # Do not scan past top profile header into section bodies
         if _is_non_name_line(line) and "@" not in line and not any(ch.isdigit() for ch in line):
             continue
-        if "@" in line or "http" in lower or "www." in lower or "linkedin" in lower or "github" in lower or len(re.findall(r"\d", line)) >= 5:
+        if (
+            "@" in line
+            or "http" in lower
+            or "www." in lower
+            or "linkedin.com/" in lower
+            or "github.com/" in lower
+            or "linkedin" in lower
+            or "github" in lower
+            or len(re.findall(r"\d", line)) >= 5
+        ):
             recovered = _extract_name_from_mixed_line(line)
             if recovered:
                 return recovered

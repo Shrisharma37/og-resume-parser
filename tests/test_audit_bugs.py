@@ -93,9 +93,9 @@ def test_bug4_phone_regex_does_not_match_dates_and_grades():
     assert p2.phone is None
 
     # Real phone numbers must still be captured
-    text3 = "Candidate Name\nEmail: candidate@example.com\nPhone: +91 8516803872\nBatch 2020-2024 (8.5/10)"
+    text3 = "Candidate Name\nEmail: candidate@example.com\nPhone: +91 9000000002\nBatch 2020-2024 (8.5/10)"
     p3 = extract_profile(text3)
-    assert p3.phone == "+91 8516803872"
+    assert p3.phone == "+91 9000000002"
 
     text4 = "Alex Mercer\nContact: (555) 123-4567\nB.Tech 2022 - 2026"
     p4 = extract_profile(text4)

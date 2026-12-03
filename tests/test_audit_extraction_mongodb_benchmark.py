@@ -66,7 +66,7 @@ def _build_two_column_pdf(left_lines: list[str], right_lines: list[str], banner:
 def _build_docx_with_tables() -> bytes:
     d = docx.Document()
     d.add_heading("Sneha Kulkarni", level=1)
-    d.add_paragraph("sneha.kulkarni@example.com | +91 9822011223 | linkedin.com/in/snehakulkarni")
+    d.add_paragraph("sneha.kulkarni@example.com | +91 9000000001 | linkedin.com/in/snehakulkarni")
 
     d.add_heading("SKILLS", level=2)
     d.add_paragraph("Python, Java, PostgreSQL, Git")
@@ -138,7 +138,7 @@ def test_phase9_docx_with_tables_and_headings():
 
 def test_phase9_two_column_pdf_reading_order_and_profile():
     pdf_bytes = _build_two_column_pdf(
-        banner=["Vikram Rao | vikram.rao@example.com | +91 9900112233"],
+        banner=["Vikram Rao | vikram.rao@example.com | +91 9000000002"],
         left_lines=[
             "SKILLS",
             "Python, FastAPI, Docker, SQL",
@@ -174,7 +174,7 @@ def test_phase9_scanned_pdf_ocr_recovery_and_broken_text_handling():
     scanned_pdf = _build_scanned_pdf_bytes()
     ocr_text = (
         "Meera Iyer\n"
-        "meera.iyer@example.com | +91 9845012345\n\n"
+        "meera.iyer@example.com | +91 9000000003\n\n"
         "SKILLS\n"
         "Java, Spring Boot, MySQL\n\n"
         "PROJECTS\n"
@@ -189,9 +189,21 @@ def test_phase9_scanned_pdf_ocr_recovery_and_broken_text_handling():
 
     assert out.metadata.is_scanned_pdf is True
     assert out.metadata.ocr_applied is True
+    assert out.metadata.scanned_pages == [0]
     assert out.profile.full_name == "Meera Iyer"
     assert {"Java", "Spring Boot", "MySQL"}.issubset(set(out.technical_skills.technologies))
     assert "API Development" in out.projects[0].technologies
+
+    # Unreadable scanned PDF (OCR attempted & failed) keeps both is_scanned=True and unreadable=True
+    with patch("src.extractors.image_extractor.is_tesseract_available", return_value=False):
+        from src.extractors.pdf_extractor import extract_pdf_data
+        raw_fail = extract_pdf_data(scanned_pdf, "unreadable_scan.pdf")
+    assert raw_fail["is_scanned"] is True
+    assert raw_fail["ocr_applied"] is False
+    assert 1 in raw_fail["unresolved_ocr_pages"]
+    assert raw_fail["pages"][0]["ocr_attempted"] is True
+    assert raw_fail["pages"][0]["ocr_succeeded"] is False
+    assert raw_fail["pages"][0]["unreadable"] is True
 
     # Missing sections resume (profile + skills only) parses without inventing sections
     minimal_pdf = _build_digital_pdf(["Deepak Joshi", "deepak@example.com", "SKILLS", "Python, Git"])
@@ -218,7 +230,7 @@ def test_phase10_mongodb_persistence_evidence_audit_dedup_and_gating():
 
     raw_text = (
         "Ananya Nair\n"
-        "ananya.nair@example.com | +91 9811223344\n"
+        "ananya.nair@example.com | +91 9000000004\n"
         "linkedin.com/in/ananya-nair | github.com/ananyanair\n\n"
         "EDUCATION\n"
         "IIT Bombay | B.Tech CSE | 2020 - 2024 | CGPA: 9.1/10\n\n"
@@ -324,7 +336,7 @@ def test_phase11_annotated_ground_truth_benchmark():
             "bytes": _build_digital_pdf(
                 [
                     "Rohan Kapoor",
-                    "rohan.kapoor@example.com | +91 9810011223 | linkedin.com/in/rohan-kapoor | github.com/rohankapoor",
+                    "rohan.kapoor@example.com | +91 9000000005 | linkedin.com/in/rohan-kapoor | github.com/rohankapoor",
                     "SKILLS",
                     "Python, FastAPI, PostgreSQL, Docker",
                     "EDUCATION",
@@ -341,7 +353,7 @@ def test_phase11_annotated_ground_truth_benchmark():
             "gt": {
                 "full_name": "Rohan Kapoor",
                 "email": "rohan.kapoor@example.com",
-                "phone": "+91 9810011223",
+                "phone": "+91 9000000005",
                 "edu_count": 1,
                 "exp_count": 1,
                 "proj_count": 1,
@@ -353,7 +365,7 @@ def test_phase11_annotated_ground_truth_benchmark():
         {
             "name": "s2_two_column_pdf",
             "bytes": _build_two_column_pdf(
-                banner=["Neha Verma | neha.verma@example.com | +91 9820033445"],
+                banner=["Neha Verma | neha.verma@example.com | +91 9000000006"],
                 left_lines=[
                     "SKILLS",
                     "Java, Spring Boot, MySQL, Git",
@@ -373,7 +385,7 @@ def test_phase11_annotated_ground_truth_benchmark():
             "gt": {
                 "full_name": "Neha Verma",
                 "email": "neha.verma@example.com",
-                "phone": "+91 9820033445",
+                "phone": "+91 9000000006",
                 "edu_count": 1,
                 "exp_count": 1,
                 "proj_count": 1,
@@ -389,7 +401,7 @@ def test_phase11_annotated_ground_truth_benchmark():
             "gt": {
                 "full_name": "Sneha Kulkarni",
                 "email": "sneha.kulkarni@example.com",
-                "phone": "+91 9822011223",
+                "phone": "+91 9000000001",
                 "edu_count": 2,
                 "exp_count": 1,
                 "proj_count": 1,
@@ -401,7 +413,7 @@ def test_phase11_annotated_ground_truth_benchmark():
         {
             "name": "s4_multi_project_text",
             "bytes": (
-                "Arjun Mehta\narjun.mehta@example.com | +91 9833044556\n\n"
+                "Arjun Mehta\narjun.mehta@example.com | +91 9000000007\n\n"
                 "SKILLS\nTypeScript, React, SQL\n\n"
                 "EDUCATION\nBITS Pilani | B.E. CSE | 2020 - 2024 | 8.4/10\n\n"
                 "EXPERIENCE\nDataGrid | Intern | Jun 2023 - Dec 2023\n"
@@ -414,7 +426,7 @@ def test_phase11_annotated_ground_truth_benchmark():
             "gt": {
                 "full_name": "Arjun Mehta",
                 "email": "arjun.mehta@example.com",
-                "phone": "+91 9833044556",
+                "phone": "+91 9000000007",
                 "edu_count": 1,
                 "exp_count": 1,
                 "proj_count": 2,
@@ -426,7 +438,7 @@ def test_phase11_annotated_ground_truth_benchmark():
         {
             "name": "s5_noisy_aspirational_text",
             "bytes": (
-                "José García\njose.garcia@example.com | +34 612345678\n\n"
+                "José García\njose.garcia@example.com | +34 600000001\n\n"
                 "SKILLS\nPython, PostgreSQL\n\n"
                 "PROJECTS\nCloud Study\n"
                 "• Developed a scalable cloud-based application in Python.\n"
@@ -437,7 +449,7 @@ def test_phase11_annotated_ground_truth_benchmark():
             "gt": {
                 "full_name": "José García",
                 "email": "jose.garcia@example.com",
-                "phone": "+34 612345678",
+                "phone": "+34 600000001",
                 "edu_count": 0,
                 "exp_count": 0,
                 "proj_count": 1,

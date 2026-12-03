@@ -125,14 +125,16 @@ def _extract_page_text_and_status(
     """
     Extracts text for an individual PDF page with two-column layout awareness
     and selective OCR fallback when the page is scanned or low-density.
-    Returns: (extracted_text, is_scanned, ocr_applied, method, ocr_confidence)
+    Tracks original scanned state separately from OCR attempt/success/failure so
+    successful OCR never erases scanned-source metadata.
+    Returns: (extracted_text, was_scanned, ocr_applied, method, ocr_confidence)
     """
     two_col_text = _extract_two_column_page_text(page)
     page_text = two_col_text if two_col_text else page.get_text("text", sort=True).strip()
     if page_text:
         page_text = re.sub(r"\(cid:\d+\)", "•", page_text)
 
-    # Detect if this specific page is scanned / raster
+    # Detect whether the source page itself was scanned / low-density
     images = []
     try:
         images = page.get_images()
@@ -141,13 +143,13 @@ def _extract_page_text_and_status(
 
     is_low_density = len(page_text.strip()) < 50
     has_images = len(images) > 0
-    is_scanned = (is_low_density and has_images) or (len(page_text.strip()) < 15)
+    was_scanned = (is_low_density and has_images) or (len(page_text.strip()) < 15)
 
     ocr_applied = False
     method = "native"
     ocr_confidence: Optional[float] = None
 
-    if is_scanned:
+    if was_scanned:
         method = "failed"
         # 1. Attempt selective per-page OCR via PyMuPDF native Tesseract interface
         try:
@@ -156,7 +158,6 @@ def _extract_page_text_and_status(
             if ocr_text and len(ocr_text) > len(page_text.strip()):
                 page_text = re.sub(r"\(cid:\d+\)", "•", ocr_text)
                 ocr_applied = True
-                is_scanned = False
                 method = "ocr_pymupdf"
         except Exception as ocr_err:
             logger.debug("PyMuPDF selective OCR not available on page %d: %s", page_num, ocr_err)
@@ -175,13 +176,12 @@ def _extract_page_text_and_status(
                     if pytes_text and len(pytes_text.strip()) > len(page_text.strip()):
                         page_text = re.sub(r"\(cid:\d+\)", "•", pytes_text)
                         ocr_applied = True
-                        is_scanned = False
                         method = "ocr_tesseract"
                         ocr_confidence = pytes_conf
             except Exception as pytes_err:
                 logger.debug("Pytesseract fallback not available on page %d: %s", page_num, pytes_err)
 
-    return page_text, is_scanned, ocr_applied, method, ocr_confidence
+    return page_text, was_scanned, ocr_applied, method, ocr_confidence
 
 
 def _extract_with_pymupdf(file_bytes: bytes) -> Dict[str, Any]:
@@ -204,10 +204,12 @@ def _extract_with_pymupdf(file_bytes: bytes) -> Dict[str, Any]:
                 if uri and uri.startswith(("http://", "https://", "mailto:")):
                     hyperlinks.add(uri.strip())
 
-            page_text, is_scanned, ocr_applied, method, ocr_conf = _extract_page_text_and_status(
+            page_text, was_scanned, ocr_applied, method, ocr_conf = _extract_page_text_and_status(
                 page, page_num
             )
-            if is_scanned:
+            ocr_attempted = was_scanned
+            is_unreadable = was_scanned and not ocr_applied
+            if was_scanned:
                 scanned_pages.append(page_num)
                 if method == "failed":
                     unresolved_ocr_pages.append(page_num + 1)
@@ -219,7 +221,10 @@ def _extract_with_pymupdf(file_bytes: bytes) -> Dict[str, Any]:
                 "text": page_text,
                 "method": method,
                 "ocr_confidence": ocr_conf,
-                "is_scanned": is_scanned,
+                "is_scanned": was_scanned,
+                "ocr_attempted": ocr_attempted,
+                "ocr_succeeded": ocr_applied,
+                "unreadable": is_unreadable,
             })
 
             if page_text:

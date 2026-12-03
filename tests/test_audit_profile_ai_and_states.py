@@ -47,8 +47,8 @@ from src.validation.resume_validator import validate_resume
         ("D'Artagnan", True),
         ("  Aman   Kumar  ", True),
         ("Aman123", False),
-        ("aman@gmail.com", False),
-        ("https://github.com/aman", False),
+        ("user@example.org", False),
+        ("https://github.com/sampleuser", False),
         ("user_name", False),
         ("---", False),
         ("", True),  # Missing -> is_missing=True, normalized=None
@@ -65,9 +65,9 @@ def test_phase6_profile_name_matrix(name, expected_valid):
     "url,expected_valid,expected_norm",
     [
         ("https://de.linkedin.com/in/hans-muller/", True, "https://de.linkedin.com/in/hans-muller"),
-        ("www.linkedin.com/in/harshit-verma", True, "https://www.linkedin.com/in/harshit-verma"),
+        ("www.linkedin.com/in/sample-candidate", True, "https://www.linkedin.com/in/sample-candidate"),
         ("linkedin.com/company/google", False, None),
-        ("https://notlinkedin.com/in/harshit", False, None),
+        ("https://notlinkedin.com/in/sample", False, None),
         ("https://linkedin.com/jobs/view/123", False, None),
         ("https://linkedin.com/in/foo bar", False, None),
     ],
@@ -81,13 +81,13 @@ def test_phase6_linkedin_matrix(url, expected_valid, expected_norm):
 @pytest.mark.parametrize(
     "url,expected_valid,expected_norm",
     [
-        ("https://github.com/octocat/", True, "https://github.com/octocat"),
-        ("www.github.com/torvalds", True, "https://www.github.com/torvalds"),
-        ("https://github.com/octocat/Spoon-Knife", False, None),
-        ("https://gist.github.com/octocat", False, None),
+        ("https://github.com/sampledev/", True, "https://github.com/sampledev"),
+        ("www.github.com/devuser", True, "https://www.github.com/devuser"),
+        ("https://github.com/sampledev/demo-repo", False, None),
+        ("https://gist.github.com/sampledev", False, None),
         ("https://github.com/settings", False, None),
         ("https://github.com/pricing", False, None),
-        ("https://gitlab.com/octocat", False, None),
+        ("https://gitlab.com/sampledev", False, None),
     ],
 )
 def test_phase6_github_matrix(url, expected_valid, expected_norm):
@@ -97,9 +97,32 @@ def test_phase6_github_matrix(url, expected_valid, expected_norm):
 
 
 def test_phase6_unicode_glued_name_extraction_and_non_mutation_of_invalid_data():
-    # Unicode mixed contact line extraction
-    prof = extract_profile("+91 9876543210 Αλέξανδρος Παπαδόπουλος # alex@example.com")
+    # Unicode mixed contact line extraction across Greek, Cyrillic, Arabic, Devanagari, Latin
+    prof = extract_profile("+91 9000000010 Αλέξανδρος Παπαδόπουλος # alex@example.com")
     assert prof.full_name == "Αλέξανδρος Παπαδόπουλος"
+
+    for script_name in (
+        "Иван Петров",
+        "أحمد محمد",
+        "किरण शर्मा",
+        "José García",
+        "Anne-Marie O'Connor",
+    ):
+        assert validate_full_name(script_name).is_valid is True
+        p_script = extract_profile(f"+91 9000000010 {script_name} | test@example.com")
+        assert p_script.full_name == script_name
+
+    # Scheme-less social URLs recognized as contact info and excluded from full_name
+    p_schemeless = extract_profile(
+        "Aarav Mehta | linkedin.com/in/aarav-mehta | github.com/aaravmehta"
+    )
+    assert p_schemeless.full_name == "Aarav Mehta"
+    assert p_schemeless.linkedin_url == "https://linkedin.com/in/aarav-mehta"
+    assert p_schemeless.github_url == "https://github.com/aaravmehta"
+
+    # Uncertain contact-only line never fabricates a name
+    p_uncertain = extract_profile("linkedin.com/in/aarav-mehta | github.com/aaravmehta")
+    assert p_uncertain.full_name is None
 
     # Normalization must NEVER turn invalid value into fabricated valid value
     bad_resume = ResumeOutput(
@@ -132,7 +155,7 @@ def test_phase6_unicode_glued_name_extraction_and_non_mutation_of_invalid_data()
 
 def test_phase7_rejects_all_deliberate_hallucinations_and_logs_audit_trail():
     orig = (
-        "Harshit Verma\nharshit@example.com\n"
+        "Aarav Mehta\nsample@example.com\n"
         "B.Tech CSE, IIT Kanpur, CGPA 8.1/10\n"
         "Junior Developer | AlphaSoft | Jan 2023 - Dec 2023\n"
         "Built data tools using Python.\n"
@@ -155,9 +178,9 @@ def test_phase7_rejects_all_deliberate_hallucinations_and_logs_audit_trail():
             EntityPatch(
                 entity_type="profile",
                 fields=[
-                    FieldPatch(field="full_name", value="Harshit@99", confidence=0.95, evidence="Harshit Verma", is_supported_by_source=True),
-                    FieldPatch(field="linkedin_url", value="https://example.com/in/harshit", confidence=0.95, evidence="Harshit Verma", is_supported_by_source=True),
-                    FieldPatch(field="github_url", value="https://github.com/harshit/repo", confidence=0.95, evidence="Harshit Verma", is_supported_by_source=True),
+                    FieldPatch(field="full_name", value="User@99", confidence=0.95, evidence="Aarav Mehta", is_supported_by_source=True),
+                    FieldPatch(field="linkedin_url", value="https://example.com/in/sample", confidence=0.95, evidence="Aarav Mehta", is_supported_by_source=True),
+                    FieldPatch(field="github_url", value="https://github.com/sample/repo", confidence=0.95, evidence="Aarav Mehta", is_supported_by_source=True),
                 ],
             ),
             EntityPatch(
@@ -256,16 +279,16 @@ def test_phase7_action_create_populates_all_fields_and_survives_serialization():
 
 def test_phase8_all_five_states_roundtrip_and_v1_compat():
     orig = (
-        "Harshit Verma\nharshit@example.com\n"
+        "Aarav Mehta\nsample@example.com\n"
         "IIT Delhi | B.Tech | 2024 | CGPA: 8.5\n"
         "Acme | Developer | Built APIs\n"
     )
     resume = ResumeOutput(
         profile=LegacyProfile(
-            full_name="Harshit Verma",  # VALID (verified)
-            email="harshit@example.com",  # VALID (verified)
+            full_name="Aarav Mehta",  # VALID (verified)
+            email="sample@example.com",  # VALID (verified)
             phone=None,  # MISSING
-            github_url="https://github.com/harshit/not-a-profile-repo",  # INVALID
+            github_url="https://github.com/sample/not-a-profile-repo",  # INVALID
         ),
         education=[
             EducationItem(

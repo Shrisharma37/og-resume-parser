@@ -70,6 +70,25 @@ NEGATIVE_PATTERNS = [
     ),
 ]
 
+# Weak / ambiguous phrasing (e.g. 'authentication-related features', 'familiar with database-related concepts')
+AMBIGUOUS_SKILL_PATTERNS = [
+    re.compile(
+        r"\b[a-z0-9+#.]+\s*-\s*(?:related|adjacent|like|esque)\b[^.;\n]*",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:familiar(?:ity)?\s+with\s+(?:[a-z]+\s+){0,2}(?:concepts|basics|fundamentals|theory)|"
+        r"worked\s+(?:with|on)\s+[a-z0-9+#.-]+(?:\s+|-related\s+)(?:features|functionality|modules|concepts))\b[^.;\n]*",
+        re.IGNORECASE,
+    ),
+]
+
+# Non-skill alphabetic labels such as 'Project C', 'Section C', 'Grade C', 'Option A'
+_NON_SKILL_LABEL_RE = re.compile(
+    r"\b(?:project|section|grade|part|option|class|track|group|module|phase|appendix|tier|block|step|level|category|type)\s+[A-Za-z]\b",
+    re.IGNORECASE,
+)
+
 # Controlled capability-level semantic extraction rules (never infer specific vendor tools)
 SEMANTIC_CAPABILITY_RULES: List[Tuple[str, str, List[re.Pattern[str]]]] = [
     (
@@ -99,7 +118,7 @@ SEMANTIC_CAPABILITY_RULES: List[Tuple[str, str, List[re.Pattern[str]]]] = [
                 re.IGNORECASE,
             ),
             re.compile(
-                r"\b(?:implemented|built|created|added|designed|integrated)\s+"
+                r"\b(?:implemented|built|created|developed|added|designed|integrated|engineered|architected)\s+"
                 r"(?:[a-z]+\s+){0,3}(?:authentication|auth\s+flow|role[- ]based\s+access\s+control|login\s+(?:and\s+)?(?:signup|registration|flows?)|session\s+management)\b",
                 re.IGNORECASE,
             ),
@@ -169,14 +188,15 @@ _KB_AMBIGUOUS_RE = (
 
 def _clean_text_for_skills(text: str) -> str:
     """
-    Masks aspirational learning clauses, negative/exclusion clauses, company entities,
-    and ordinary English idioms so they are not mistakenly extracted as verified skills.
+    Masks aspirational learning clauses, negative/exclusion clauses, ambiguous qualifiers,
+    non-skill letter labels ('Project C', 'Grade C'), company entities, and ordinary English idioms.
     """
     if not text:
         return ""
 
     cleaned = AMBIGUOUS_COMPANY_RE.sub(" [COMPANY] ", text)
     cleaned = AMBIGUOUS_GO_VERB_RE.sub(" [VERB] ", cleaned)
+    cleaned = _NON_SKILL_LABEL_RE.sub(" [LABEL] ", cleaned)
     if _KB_AMBIGUOUS_RE is not None:
         cleaned = _KB_AMBIGUOUS_RE.sub(" [PROSE] ", cleaned)
 
@@ -185,6 +205,9 @@ def _clean_text_for_skills(text: str) -> str:
 
     for pat in ASPIRATIONAL_PATTERNS:
         cleaned = pat.sub(" [ASPIRATIONAL] ", cleaned)
+
+    for pat in AMBIGUOUS_SKILL_PATTERNS:
+        cleaned = pat.sub(" [AMBIGUOUS] ", cleaned)
 
     return cleaned
 
@@ -298,9 +321,10 @@ def extract_skills_with_evidence(
         else ((source_section or "").lower() in ("projects", "experience", "work_history"))
     )
 
-    # Check for aspirational or negative exclusion contexts prior to cleaning
+    # Check for aspirational, negative, or ambiguous contexts prior to cleaning
     has_aspirational_global = bool(any(pat.search(text) for pat in ASPIRATIONAL_PATTERNS))
     has_negative_global = bool(any(pat.search(text) for pat in NEGATIVE_PATTERNS))
+    has_ambiguous_global = bool(any(pat.search(text) for pat in AMBIGUOUS_SKILL_PATTERNS))
 
     sanitized_text = _clean_text_for_skills(text)
     sanitized_lines = sanitized_text.splitlines()
@@ -320,8 +344,12 @@ def extract_skills_with_evidence(
         line_has_prefix = bool(TECH_PREFIX_RE.search(line))
         line_is_prose = line.count(" ") > 10 and not any(d in line for d in (",", "|", "•", "·", ";"))
 
-        # Capture aspirational / negative skills into low-confidence unsupported pool
-        for flag, pats in ((has_negative_global, NEGATIVE_PATTERNS), (has_aspirational_global, ASPIRATIONAL_PATTERNS)):
+        # Capture aspirational / negative / ambiguous skills into low-confidence unsupported pool
+        for flag, pats in (
+            (has_negative_global, NEGATIVE_PATTERNS),
+            (has_aspirational_global, ASPIRATIONAL_PATTERNS),
+            (has_ambiguous_global, AMBIGUOUS_SKILL_PATTERNS),
+        ):
             if not flag:
                 continue
             for pat in pats:
@@ -340,11 +368,15 @@ def extract_skills_with_evidence(
                                 start=neg_m.start() + neg_tm.start(),
                                 end=neg_m.start() + neg_tm.end(),
                             )
+                            conf_val = (
+                                0.20 if pats is NEGATIVE_PATTERNS
+                                else (0.25 if pats is ASPIRATIONAL_PATTERNS else 0.35)
+                            )
                             if c_name not in low_confidence_records:
                                 low_confidence_records[c_name] = {
                                     "canonical_name": c_name,
                                     "category": _categorize_skill(c_name),
-                                    "confidence": 0.20 if pats is NEGATIVE_PATTERNS else 0.25,
+                                    "confidence": conf_val,
                                     "evidence": [ev],
                                 }
 

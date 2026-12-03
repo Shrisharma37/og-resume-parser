@@ -15,7 +15,11 @@ from pydantic import BaseModel, Field
 
 from src.parsers.date_parser import extract_date_range, normalize_iso_date
 from src.parsers.knowledge_base import load_knowledge_base
-from src.parsers.skills_parser import extract_skills_with_evidence
+from src.parsers.skills_parser import (
+    ASPIRATIONAL_PATTERNS,
+    NEGATIVE_PATTERNS,
+    extract_skills_with_evidence,
+)
 
 _KB = load_knowledge_base()
 _EXP_KB = _KB.get("experience_rules", {})
@@ -180,10 +184,37 @@ def _classify_experience_type(
     return "full_time"
 
 
+_EXP_NON_TOOL_CONCEPTS: Set[str] = {
+    "user experience",
+    "ui/ux",
+    "artificial intelligence",
+    "machine learning",
+    "deep learning",
+    "natural language processing",
+    "computer vision",
+    "retrieval-augmented generation",
+    "generative ai",
+    "prompt engineering",
+    "reinforcement learning",
+    "scalability",
+    "problem solving",
+    "security",
+    "performance",
+}
+
+
+def _is_blocked_exp_skill(text: str) -> bool:
+    return bool(
+        any(p.search(text) for p in NEGATIVE_PATTERNS)
+        or any(p.search(text) for p in ASPIRATIONAL_PATTERNS)
+    )
+
+
 def _extract_experience_technologies(rec: WorkExperience) -> List[str]:
     """
     Extract canonical technologies and grounded semantic capabilities scoped strictly
     to this work experience record using extract_skills_with_evidence(source_section='experience').
+    Applies the same negative/aspirational and non-tool guards as project extraction.
     """
     raw_text = "\n".join(rec.raw_lines) if rec.raw_lines else "\n".join(rec.highlights)
     found: List[str] = []
@@ -194,16 +225,43 @@ def _extract_experience_technologies(rec: WorkExperience) -> List[str]:
 
     for t in rec.technologies:
         clean = t.strip()
-        if clean and clean.lower() not in seen:
-            seen.add(clean.lower())
-            found.append(clean)
-            ev_line = next((ln.strip() for ln in rec.raw_lines if clean.lower() in ln.lower()), clean)
-            ev_map.setdefault(clean, []).append({
-                "text": ev_line,
-                "source_section": "experience",
-                "match_type": "explicit",
-                "confidence": 0.85,
-            })
+        low = clean.lower()
+        if not clean or low in seen:
+            continue
+        if low in _EXP_NON_TOOL_CONCEPTS or _is_blocked_exp_skill(clean):
+            if low not in low_seen:
+                low_seen.add(low)
+                low_conf_list.append({
+                    "canonical_name": clean,
+                    "confidence": 0.20,
+                    "match_type": "unsupported",
+                    "reason": "non_tool_or_negative_explicit_entry",
+                    "evidence": [{"text": clean, "source_section": "experience", "match_type": "unsupported"}],
+                })
+            continue
+        ev_line = next((hl.strip() for hl in rec.highlights if low in hl.lower()), None)
+        if not ev_line:
+            non_title = rec.raw_lines[1:] if len(rec.raw_lines) > 1 else [ln for ln in rec.raw_lines if _TECH_LINE_RE.search(ln)]
+            ev_line = next((ln.strip() for ln in non_title if low in ln.lower()), clean)
+        if _is_blocked_exp_skill(ev_line):
+            if low not in low_seen:
+                low_seen.add(low)
+                low_conf_list.append({
+                    "canonical_name": clean,
+                    "confidence": 0.20,
+                    "match_type": "unsupported",
+                    "reason": "negative_or_aspirational_context",
+                    "evidence": [{"text": ev_line, "source_section": "experience", "match_type": "unsupported"}],
+                })
+            continue
+        seen.add(low)
+        found.append(clean)
+        ev_map.setdefault(clean, []).append({
+            "text": ev_line,
+            "source_section": "experience",
+            "match_type": "explicit",
+            "confidence": 0.85,
+        })
 
     body_text = "\n".join(h for h in rec.highlights if h and h.strip())
     if body_text.strip():
@@ -216,6 +274,8 @@ def _extract_experience_technologies(rec: WorkExperience) -> List[str]:
         for sk in accepted:
             c_name = sk.canonical_name
             low_name = c_name.lower()
+            if low_name in _EXP_NON_TOOL_CONCEPTS:
+                continue
             ev_dicts = [
                 {
                     "text": e.text,

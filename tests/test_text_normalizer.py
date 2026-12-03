@@ -100,7 +100,7 @@ def test_pdf_hyphenation_repeated_headers_and_page_numbers():
 def test_pdf_two_column_normalization_preserves_reading_order():
     doc = fitz.open()
     page = doc.new_page(width=612, height=792)
-    page.insert_text(fitz.Point(72, 50), "Moksh Gupta", fontsize=14)
+    page.insert_text(fitz.Point(72, 50), "Devansh Rao", fontsize=14)
     for idx, line in enumerate(["SKILLS", "Python, PyTorch, Docker", "AWS, FastAPI", "Git, Linux"]):
         page.insert_text(fitz.Point(50, 120 + idx * 20), line, fontsize=10)
     for idx, line in enumerate(["EXPERIENCE", "AI Intern | TechCorp", "Jan 2024 - Jun 2024", "• Built ML models"]):

@@ -14,6 +14,7 @@ from pydantic import EmailStr, HttpUrl, TypeAdapter, ValidationError
 from src.ai.gemini_repair_client import EntityPatch, FieldPatch, RepairResponse
 from src.ai.repair_planner import RepairRequest, RepairTarget
 from src.parsers.date_parser import validate_date_sequence, validate_date_value
+from src.parsers.skills_constants import CANONICAL_SKILL_MAP
 from src.validation.profile_validator import (
     validate_full_name,
     validate_github_url,
@@ -131,7 +132,7 @@ def _check_evidence_grounding(
         if val_norm:
             if f_low in ("start_date", "end_date"):
                 if val_norm in ("present", "current", "now"):
-                    if not _ONGOING_WORDS_RE.search(ev_norm) and not _ONGOING_WORDS_RE.search(corpus_norm):
+                    if not _ONGOING_WORDS_RE.search(ev_norm):
                         return False, f"ongoing date '{val_str}' is not supported by evidence text"
                 else:
                     yr_m = re.search(r"\b(19|20)\d{2}\b", val_norm)
@@ -142,7 +143,8 @@ def _check_evidence_grounding(
                 if nums and not all(n in ev_norm for n in nums):
                     return False, f"grade value '{val_str}' numbers not grounded in evidence"
             elif len(val_norm) >= 2:
-                if val_norm not in ev_norm and val_norm not in corpus_norm:
+                # Proposed strict entity value must be directly grounded in its quoted evidence snippet
+                if val_norm not in ev_norm:
                     return False, f"proposed value '{val_str}' not grounded in source evidence"
         return True, None
 
@@ -156,40 +158,45 @@ def _check_evidence_grounding(
         if overlap_ratio < 0.75:
             return False, "evidence does not overlap source context sufficiently"
 
-    # Ground proposed value itself against evidence + corpus (stops real-snippet spoofing)
+    # Ground proposed value directly against its evidence snippet (blocks unrelated-snippet spoofing)
     if val_norm:
         if _ASPIRATIONAL_RE.search(val_norm):
             return False, f"aspirational phrasing in '{field_name}' cannot be accepted as verified fact"
 
+        ev_words = set(re.findall(r"[a-z0-9+#.]+", ev_norm))
+
         if f_low == "technologies":
             items = [it.strip().lower() for it in re.split(r"[,;|\n]+", val_norm) if it.strip()]
-            corpus_words = set(re.findall(r"[a-z0-9+#.]+", corpus_norm))
+            ev_canonical = {
+                CANONICAL_SKILL_MAP[t].lower()
+                for t in ev_words
+                if t in CANONICAL_SKILL_MAP
+            }
             for item in items:
                 if item in _PLACEHOLDER_VALUES:
                     return False, f"placeholder technology '{item}' rejected"
-                if item not in ev_norm and item not in corpus_norm:
+                if item not in ev_norm:
+                    item_canon = CANONICAL_SKILL_MAP.get(item, item).lower()
                     item_toks = [t for t in re.findall(r"[a-z0-9+#.]+", item) if t not in _STOPWORDS]
-                    if not item_toks or not all(t in corpus_words for t in item_toks):
-                        return False, f"proposed technology '{item}' lacks supporting evidence in resume text"
+                    tok_match = bool(item_toks) and all(t in ev_words for t in item_toks)
+                    if not tok_match and item_canon not in ev_canonical:
+                        return False, f"proposed technology '{item}' lacks supporting evidence in quoted snippet"
         elif f_low in ("role", "location"):
             val_tokens = [t for t in re.findall(r"[a-z0-9+#.]+", val_norm) if len(t) >= 2 and t not in _STOPWORDS]
-            ev_or_corpus_tokens = set(re.findall(r"[a-z0-9+#.]+", ev_norm)) | set(re.findall(r"[a-z0-9+#.]+", corpus_norm))
             if val_tokens:
-                val_overlap = len(set(val_tokens) & ev_or_corpus_tokens) / len(set(val_tokens))
+                val_overlap = len(set(val_tokens) & ev_words) / len(set(val_tokens))
                 if val_overlap < 0.65:
                     return False, f"proposed {field_name} '{val_str}' is not supported by evidence tokens"
         elif f_low in ("description", "summary"):
-            # All quantitative numbers in description/summary must exist in source text
             val_nums = re.findall(r"\b\d+(?:\.\d+)?\b", val_norm)
             for num in val_nums:
-                if num not in ev_norm and num not in corpus_norm:
-                    return False, f"numeric claim '{num}' in {field_name} is fabricated (absent from source)"
+                if num not in ev_norm:
+                    return False, f"numeric claim '{num}' in {field_name} is fabricated (absent from evidence)"
             val_tokens = [t for t in re.findall(r"[a-z0-9+#.]+", val_norm) if len(t) >= 3 and t not in _STOPWORDS]
-            ev_or_corpus_tokens = set(re.findall(r"[a-z0-9+#.]+", ev_norm)) | set(re.findall(r"[a-z0-9+#.]+", corpus_norm))
             if len(val_tokens) >= 3:
-                val_overlap = len(set(val_tokens) & ev_or_corpus_tokens) / len(set(val_tokens))
+                val_overlap = len(set(val_tokens) & ev_words) / len(set(val_tokens))
                 if val_overlap < 0.55:
-                    return False, f"proposed {field_name} is insufficiently grounded in original resume text"
+                    return False, f"proposed {field_name} is insufficiently grounded in evidence snippet"
 
     return True, None
 

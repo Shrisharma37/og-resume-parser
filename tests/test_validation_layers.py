@@ -29,12 +29,12 @@ from src.validation.resume_validator import validate_resume
 def _make_valid_resume() -> ResumeOutput:
     return ResumeOutput(
         profile=Profile(
-            full_name="Moksh Gupta",
-            email="moksh@example.com",
-            phone="+91 8878200488",
+            full_name="Devansh Rao",
+            email="candidate.sample@example.com",
+            phone="+91 9000000001",
             location="Bhopal, India",
-            linkedin_url="https://linkedin.com/in/mokshgupta",
-            github_url="https://github.com/mokshgupta",
+            linkedin_url="https://linkedin.com/in/candidatesample",
+            github_url="https://github.com/candidatesample",
         ),
         education=[
             EducationItem(
@@ -79,8 +79,8 @@ def _make_valid_resume() -> ResumeOutput:
         metadata=Metadata(
             created_at="2026-12-01T00:00:00Z",
             parsed_at="2026-12-01T00:00:00Z",
-            file_name="moksh.pdf",
-            file_hash="hash_moksh_valid",
+            file_name="sample.pdf",
+            file_hash="hash_sample_valid",
             file_size_bytes=4096,
         ),
     )
@@ -102,9 +102,9 @@ def test_date_parser_and_calendar_validation():
 def test_layer1_to_layer4_valid_resume_verified():
     resume = _make_valid_resume()
     original_text = (
-        "Moksh Gupta\nmoksh@example.com | +91 8878200488 | Bhopal, India\n"
-        "https://linkedin.com/in/mokshgupta\n"
-        "https://github.com/mokshgupta\n"
+        "Devansh Rao\ncandidate.sample@example.com | +91 9000000001 | Bhopal, India\n"
+        "https://linkedin.com/in/candidatesample\n"
+        "https://github.com/candidatesample\n"
         "Lakshmi Narain College of Technology | B.Tech CSE | CGPA: 8.5/10 | Expected 2027\n"
         "Delhi Public School | Class 12 | 2023 | 95.4%\n"
         "Kendriya Vidyalaya | Class 10 | 2021 | 96.2%\n"
@@ -215,9 +215,9 @@ def test_mongodb_upload_blocks_invalid_and_tags_needs_review():
 
 def test_validation_latency_under_10ms():
     resume = _make_valid_resume()
-    _ = validate_resume(resume, original_text="Moksh Gupta moksh@example.com")
+    _ = validate_resume(resume, original_text="Devansh Rao candidate.sample@example.com")
     t0 = time.perf_counter()
-    report = validate_resume(resume, original_text="Moksh Gupta moksh@example.com")
+    report = validate_resume(resume, original_text="Devansh Rao candidate.sample@example.com")
     elapsed_ms = (time.perf_counter() - t0) * 1000
     assert elapsed_ms < 15.0
     assert report.latency_ms >= 0

@@ -240,7 +240,7 @@ def test_phase4_high_confidence_never_overrides_missing_evidence():
 def test_phase5_three_projects_plus_experience_and_global_skills_isolation():
     resume_text = (
         "Karan Malhotra\n"
-        "karan.malhotra@example.com | +91 9811122233\n\n"
+        "karan.malhotra@example.com | +91 9000000011\n\n"
         "SKILLS\n"
         "Git, SQL\n\n"
         "EXPERIENCE\n"
@@ -282,3 +282,160 @@ def test_phase5_three_projects_plus_experience_and_global_skills_isolation():
 
     assert {"React", "JavaScript"}.issubset(set(pc.technologies))
     assert "Java" not in pc.technologies and "Pandas" not in pc.technologies
+    assert "C" not in pc.technologies
+
+
+# =========================================================================
+# Additional Regression Edge Cases for Fixes 1, 2, 3 & Experience Parity
+# =========================================================================
+
+def test_fix1_regression_cross_project_tech_and_fabricated_snippet_vs_valid_evidence():
+    orig = (
+        "Project 1: CacheEngine\nBuilt distributed caching with Redis and Go.\n"
+        "Project 2: NoteApp\nBuilt REST service using Python.\n"
+        "Experience:\nAcme Labs | Backend Intern | Built ETL pipelines in Python."
+    )
+    req = RepairRequest(
+        repair_id="fix1_reg",
+        targets=[
+            RepairTarget(entity_type="project", entity_index=1, fields=["technologies", "description"], reason="low_confidence"),
+            RepairTarget(entity_type="experience", entity_index=0, fields=["company"], reason="missing"),
+        ],
+        source_context=orig,
+        original_text=orig,
+    )
+    # 1. Tech from unrelated Project 1 ('Redis') + fabricated metric with real snippet must REJECT;
+    #    Valid company ('Acme Labs') supported by its actual snippet MUST ACCEPT.
+    resp = RepairResponse(
+        repair_id="fix1_reg",
+        patches=[
+            EntityPatch(
+                entity_type="project",
+                entity_index=1,
+                fields=[
+                    FieldPatch(
+                        field="technologies",
+                        value="Redis",
+                        confidence=0.95,
+                        evidence="Built REST service using Python.",
+                        is_supported_by_source=True,
+                    ),
+                    FieldPatch(
+                        field="description",
+                        value="Scaled throughput by 50x across clusters.",
+                        confidence=0.95,
+                        evidence="Built REST service using Python.",
+                        is_supported_by_source=True,
+                    ),
+                ],
+            ),
+            EntityPatch(
+                entity_type="experience",
+                entity_index=0,
+                fields=[
+                    FieldPatch(
+                        field="company",
+                        value="Acme Labs",
+                        confidence=0.94,
+                        evidence="Acme Labs | Backend Intern | Built ETL pipelines in Python.",
+                        is_supported_by_source=True,
+                    )
+                ],
+            ),
+        ],
+    )
+    accepted, errors = RepairValidator.validate(resp, req)
+    assert len(errors) == 2
+    assert len(accepted) == 1
+    assert accepted[0].entity_type == "experience"
+    assert accepted[0].fields[0].value == "Acme Labs"
+
+
+def test_fix2_regression_label_c_exclusion_delimited_headers_and_non_title_evidence():
+    # Labels Project C, Section C, Grade C must never trigger C language
+    accepted, _ = extract_skills_with_evidence(
+        "Project C overview\nSection C notes\nGrade C achieved\nBuilt in Java.",
+        source_section="projects",
+        enable_semantic=False,
+    )
+    names = {s.canonical_name for s in accepted}
+    assert "Java" in names
+    assert "C" not in names
+
+    # Title with Python + Tech Stack line -> evidence anchors to Tech Stack line, NOT title alone
+    projs = parse_projects(
+        "Python Utility — Automation Tool\n"
+        "Jan 2024 - Mar 2024\n"
+        "Tech Stack: Python\n"
+        "• Automated CSV cleanups.\n\n"
+        "React Portal | Frontend, TypeScript\n"
+        "• Built interactive views in React and TypeScript.\n"
+    )
+    assert len(projs) == 2
+    assert "Python" in projs[0].technologies
+    assert projs[0].technology_evidence["Python"][0]["text"] != "Python Utility — Automation Tool"
+    assert {"React", "TypeScript"}.issubset(set(projs[1].technologies))
+
+
+def test_fix3_regression_ambiguous_related_phrases_vs_valid_auth_wordings():
+    for phrase in (
+        "Authentication-related features.",
+        "Worked with security-related functionality.",
+        "Familiar with database-related concepts.",
+    ):
+        acc, low = extract_skills_with_evidence(phrase, source_section="projects", enable_semantic=True)
+        assert "Authentication" not in {s.canonical_name for s in acc}, f"Unexpected accept on '{phrase}': {acc}"
+        if "authentication" in phrase.lower():
+            assert any(s.canonical_name == "Authentication" for s in low)
+
+    for valid_phrase in (
+        "Implemented user authentication.",
+        "Developed login and signup functionality.",
+        "Implemented role-based access control.",
+    ):
+        acc, _ = extract_skills_with_evidence(valid_phrase, source_section="projects", enable_semantic=True)
+        acc_names = {s.canonical_name for s in acc}
+        assert "Authentication" in acc_names, f"Missing Authentication on '{valid_phrase}'"
+        for fw in ("JWT", "OAuth", "OAuth 2.0", "Spring Security"):
+            assert fw not in acc_names
+
+
+def test_experience_negative_protection_and_semantic_isolation_validation():
+    from src.schemas import Experience as LegacyExperience, Metadata, Profile as LegacyProfile, ResumeOutput, TechnicalSkills
+    from src.validation.resume_validator import validate_resume
+
+    exps = parse_experience(
+        "Backend Intern | SafeCorp\n"
+        "Jan 2024 - May 2024\n"
+        "• Built APIs in Python without using Redis.\n"
+    )
+    assert len(exps) == 1
+    assert "Python" in exps[0].technologies
+    assert "Redis" not in exps[0].technologies
+    assert any(i["canonical_name"] == "Redis" for i in exps[0].low_confidence_technologies)
+
+    # Resume validator warns if experience.technologies contains unsupported tech absent from description
+    fake_resume = ResumeOutput(
+        profile=LegacyProfile(full_name="Ananya Sharma", email="ananya@example.com"),
+        technical_skills=TechnicalSkills(technologies=["Python"]),
+        experience=[
+            LegacyExperience(
+                company="SafeCorp",
+                role="Backend Intern",
+                description="Built APIs in Python.",
+                technologies=["Python", "Terraform"],
+            )
+        ],
+        metadata=Metadata(
+            created_at="2026-12-03T00:00:00Z",
+            parsed_at="2026-12-03T00:00:00Z",
+            file_name="exp.pdf",
+            file_hash="exp_hash",
+            file_size_bytes=120,
+        ),
+    )
+    rep = validate_resume(fake_resume)
+    assert any(
+        i.layer == "semantic" and "experience[0].technologies" in i.field_path and "Terraform" in i.message
+        for i in rep.issues
+    )

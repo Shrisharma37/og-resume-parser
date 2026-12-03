@@ -46,17 +46,17 @@ def _build_resume_with_profile(profile: Profile) -> ResumeOutput:
 @pytest.mark.parametrize(
     "raw_name,expected_norm",
     [
-        ("Harshit Verma", "Harshit Verma"),
+        ("Aarav Mehta", "Aarav Mehta"),
         ("Aman Kumar", "Aman Kumar"),
         ("Anne-Marie", "Anne-Marie"),
         ("O'Connor", "O'Connor"),
         ("Mary O\u2019Connor", "Mary O\u2019Connor"),
-        ("  Harshit   Verma  ", "Harshit Verma"),
+        ("  Aarav   Mehta  ", "Aarav Mehta"),
         # Unicode names across scripts & diacritics
         ("José García", "José García"),
         ("Åsa Lindqvist", "Åsa Lindqvist"),
         ("François-Xavier Dupont", "François-Xavier Dupont"),
-        ("हर्षित वर्मा", "हर्षित वर्मा"),
+        ("किरण शर्मा", "किरण शर्मा"),
     ],
 )
 def test_valid_candidate_names(raw_name, expected_norm):
@@ -70,13 +70,13 @@ def test_valid_candidate_names(raw_name, expected_norm):
     "bad_name",
     [
         "Rahul123",
-        "Harshit@123",
+        "User@123",
         "123456",
         "@#$%",
-        "harshit@example.com",
-        "+91 9876543210",
-        "https://example.com/harshit",
-        "Harshit_Verma",
+        "sample@example.com",
+        "+91 9000000010",
+        "https://example.com/sample",
+        "Aarav_Mehta",
         "Aman & Co",
         "Anne-",
         "-Marie",
@@ -108,13 +108,13 @@ def test_empty_and_null_profile_fields():
 
 def test_email_phone_or_invalid_tokens_never_extracted_as_name():
     # Email/phone on top lines without a real name must yield None, not a guessed name
-    p1 = extract_profile("rahul123@gmail.com\n+91 9876543210\nSkills\nPython")
+    p1 = extract_profile("user123@example.org\n+91 9000000010\nSkills\nPython")
     assert p1.full_name is None
 
     p2 = extract_profile("Rahul123\nrahul@example.com")
     assert p2.full_name is None
 
-    p3 = extract_profile("Harshit@123\n@#$%\n123456")
+    p3 = extract_profile("User@123\n@#$%\n123456")
     assert p3.full_name is None
 
     # Valid Unicode name is extracted properly
@@ -131,10 +131,10 @@ def test_email_phone_or_invalid_tokens_never_extracted_as_name():
 @pytest.mark.parametrize(
     "raw_url,expected",
     [
-        ("https://www.linkedin.com/in/harshit-verma/", "https://www.linkedin.com/in/harshit-verma"),
-        ("linkedin.com/in/harshit-verma", "https://linkedin.com/in/harshit-verma"),
-        ("http://linkedin.com/in/harshit-verma", "https://linkedin.com/in/harshit-verma"),
-        ("https://in.linkedin.com/in/harshit-verma?trk=public", "https://in.linkedin.com/in/harshit-verma"),
+        ("https://www.linkedin.com/in/sample-candidate/", "https://www.linkedin.com/in/sample-candidate"),
+        ("linkedin.com/in/sample-candidate", "https://linkedin.com/in/sample-candidate"),
+        ("http://linkedin.com/in/sample-candidate", "https://linkedin.com/in/sample-candidate"),
+        ("https://in.linkedin.com/in/sample-candidate?trk=public", "https://in.linkedin.com/in/sample-candidate"),
         ("linkedin.com/pub/aman-kumar/12/34/56", "https://linkedin.com/pub/aman-kumar/12/34/56"),
     ],
 )
@@ -147,15 +147,15 @@ def test_valid_linkedin_urls(raw_url, expected):
 @pytest.mark.parametrize(
     "bad_url",
     [
-        "https://github.com/harshit",
+        "https://github.com/samplecandidate",
         "https://example.com/profile",
-        "https://example.com/linkedin.com/in/harshit",
-        "https://evil-linkedin.com/in/harshit",
+        "https://example.com/linkedin.com/in/sample",
+        "https://evil-linkedin.com/in/sample",
         "linkedin is my profile",
         "linkedin.com",
         "https://linkedin.com/in/",
         "https://linkedin.com/company/openai",
-        "ftp://linkedin.com/in/harshit",
+        "ftp://linkedin.com/in/sample",
     ],
 )
 def test_invalid_linkedin_urls_rejected(bad_url):
@@ -173,9 +173,9 @@ def test_invalid_linkedin_urls_rejected(bad_url):
 @pytest.mark.parametrize(
     "raw_url,expected",
     [
-        ("https://github.com/harshitverma", "https://github.com/harshitverma"),
-        ("github.com/harshitverma", "https://github.com/harshitverma"),
-        ("https://www.github.com/harshit-verma/", "https://www.github.com/harshit-verma"),
+        ("https://github.com/samplecandidate", "https://github.com/samplecandidate"),
+        ("github.com/samplecandidate", "https://github.com/samplecandidate"),
+        ("https://www.github.com/sample-candidate/", "https://www.github.com/sample-candidate"),
         ("http://github.com/Aman01", "https://github.com/Aman01"),
     ],
 )
@@ -188,15 +188,15 @@ def test_valid_github_urls(raw_url, expected):
 @pytest.mark.parametrize(
     "bad_url",
     [
-        "https://linkedin.com/in/harshit",
-        "https://example.com/harshit",
+        "https://linkedin.com/in/sample",
+        "https://example.com/sample",
         "github is my profile",
-        "https://gist.github.com/harshitverma",
-        "https://github.com/harshitverma/resume-parser",  # Repository URL rejected for personal profile field
+        "https://gist.github.com/samplecandidate",
+        "https://github.com/samplecandidate/resume-parser",  # Repository URL rejected for personal profile field
         "https://github.com/",
         "https://github.com/explore",
         "https://github.com/-invalid-",
-        "ftp://github.com/harshitverma",
+        "ftp://github.com/samplecandidate",
     ],
 )
 def test_invalid_github_urls_rejected(bad_url):
@@ -209,15 +209,15 @@ def test_invalid_github_urls_rejected(bad_url):
 
 def test_extraction_ignores_github_repo_links_and_prose_mentions():
     text = (
-        "Harshit Verma\n"
-        "harshit@example.com\n"
+        "Aarav Mehta\n"
+        "sample@example.com\n"
         "linkedin is my profile\n"
         "github is my profile\n"
         "Projects\n"
-        "AI Tool — https://github.com/harshitverma/ai-tool\n"
+        "AI Tool — https://github.com/samplecandidate/ai-tool\n"
     )
     prof = extract_profile(text)
-    assert prof.full_name == "Harshit Verma"
+    assert prof.full_name == "Aarav Mehta"
     assert prof.linkedin_url is None
     assert prof.github_url is None
 
@@ -229,21 +229,21 @@ def test_extraction_ignores_github_repo_links_and_prose_mentions():
 def test_invalid_profile_preserved_for_audit_and_blocked_from_verified_candidates():
     resume = _build_resume_with_profile(
         Profile(
-            full_name="Harshit@123",
-            email="harshit@example.com",
+            full_name="User@123",
+            email="sample@example.com",
             linkedin_url="https://example.com/profile",
-            github_url="https://github.com/harshit/some-repo",
+            github_url="https://github.com/sample/some-repo",
         )
     )
 
-    # 1. Normalization must NOT guess "Harshit" from "Harshit@123"; preserves original for audit
+    # 1. Normalization must NOT guess "User" from "User@123"; preserves original for audit
     norm, norm_report = normalize_resume_data(resume)
     assert norm["profile"]["full_name"] is None
     assert norm["profile"]["linkedin_url"] is None
     assert norm["profile"]["github_url"] is None
-    assert norm["profile"]["original_values"]["full_name"] == "Harshit@123"
+    assert norm["profile"]["original_values"]["full_name"] == "User@123"
     assert norm["profile"]["original_values"]["linkedin_url"] == "https://example.com/profile"
-    assert norm["profile"]["original_values"]["github_url"] == "https://github.com/harshit/some-repo"
+    assert norm["profile"]["original_values"]["github_url"] == "https://github.com/sample/some-repo"
     assert len(norm_report["warnings"]) >= 3
 
     # 2. Validation marks all three fields as INVALID (errors)
@@ -269,21 +269,21 @@ def test_invalid_profile_preserved_for_audit_and_blocked_from_verified_candidate
     assert stored_res["candidate_id"] is None
     assert client.count_candidates() == 0
     saved_doc = client.get_resume(stored_res["document_id"])
-    assert saved_doc["profile"]["full_name"] == "Harshit@123"
+    assert saved_doc["profile"]["full_name"] == "User@123"
     assert saved_doc["metadata"]["status"] == "needs_review"
 
 
 def test_valid_url_format_without_source_text_is_not_marked_verified():
     resume = _build_resume_with_profile(
         Profile(
-            full_name="Harshit Verma",
-            email="harshit@example.com",
-            linkedin_url="https://www.linkedin.com/in/harshit-verma/",
-            github_url="https://github.com/harshitverma",
+            full_name="Aarav Mehta",
+            email="sample@example.com",
+            linkedin_url="https://www.linkedin.com/in/sample-candidate/",
+            github_url="https://github.com/samplecandidate",
         )
     )
     # Document source text omits URLs -> syntax validation alone does NOT mark profile URLs verified
-    report = validate_resume(resume, original_text="Harshit Verma harshit@example.com")
+    report = validate_resume(resume, original_text="Aarav Mehta sample@example.com")
     assert report.is_valid is True
     li_prov = next(p for p in report.provenance if p.field_path == "profile.linkedin_url")
     gh_prov = next(p for p in report.provenance if p.field_path == "profile.github_url")

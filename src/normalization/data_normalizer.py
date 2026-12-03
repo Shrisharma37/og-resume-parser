@@ -136,7 +136,7 @@ def _normalize_phone_value(raw_phone: Optional[str]) -> Tuple[Optional[str], Opt
 
     orig = str(raw_phone).strip()
     compact = re.sub(r"\s+", " ", orig)
-    # Preserve leading +country code cleanly, e.g. '+91 8878200488'
+    # Preserve leading +country code cleanly, e.g. '+91 9000000001'
     m = re.fullmatch(r"\+(\d{1,3})[-.\s]*(\d{4,5})[-.\s]*(\d{5,6})", compact)
     if m:
         normalized = f"+{m.group(1)} {m.group(2)}{m.group(3)}"

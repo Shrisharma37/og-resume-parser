@@ -65,6 +65,15 @@ _ASPIRATIONAL_RE = re.compile(
 _EMAIL_ADAPTER = TypeAdapter(EmailStr)
 _URL_ADAPTER = TypeAdapter(HttpUrl)
 _PHONE_FORBIDDEN_RE = re.compile(r"^(?:\d{4}\s*[-–—]\s*\d{4}|\d{1,2}(?:\.\d+)?\s*/\s*10|\d{1,2}\s*%)")
+_PROJECT_ROLE_ACTION_VERB_RE = re.compile(
+    r"^(?:[•·\-\*▪\u2022]+\s*)?(?:built|developed|designed|implemented|created|engineered|architected|deployed|managed|configured|integrated|automated|wrote|optimized|improved|reduced|increased|analyzed|trained|evaluated|tested|using|used|building|developing|designing|implementing|creating|worked)\b",
+    re.IGNORECASE,
+)
+_PROJECT_ROLE_CLAUSE_RE = re.compile(
+    r"\b(?:pipelines?|endpoints?|components?|modules?|features?|services?|models?|queries|metrics|accuracy|latency|throughput)\b",
+    re.IGNORECASE,
+)
+_CANONICAL_SKILL_LOWER = {k.lower() for k in CANONICAL_SKILL_MAP} | {v.lower() for v in CANONICAL_SKILL_MAP.values()}
 
 _STRICT_EVIDENCE_FIELDS: Set[str] = {
     "full_name",
@@ -373,6 +382,12 @@ class RepairValidator:
         if not grounded:
             return ground_err or "evidence does not overlap source context"
 
+        # Rule 6b: Strict validation for project.role (must be a grounded distinct title, not a bullet/tech/invention)
+        if entity.entity_type == "project" and fp.field.lower() == "role":
+            proj_role_err = cls._validate_project_role_patch(fp, target, grounding_corpus)
+            if proj_role_err:
+                return proj_role_err
+
         # Rule 7: Field-specific domain validation
         field_name = fp.field.lower()
         val_str = str(fp.value).strip() if fp.value is not None else ""
@@ -416,5 +431,58 @@ class RepairValidator:
             date_info = validate_date_value(val_str)
             if not date_info["is_valid"]:
                 return date_info["error"] or f"unrecognized date format '{val_str}'"
+
+        return None
+
+    @classmethod
+    def _validate_project_role_patch(
+        cls,
+        fp: FieldPatch,
+        target: RepairTarget,
+        grounding_corpus: str,
+    ) -> Optional[str]:
+        val_raw = str(fp.value or "").strip()
+        cleaned = re.sub(r"^\s*[•·\-\*▪\u2022]+\s*", "", val_raw).strip()
+        if not cleaned or _is_placeholder(cleaned):
+            return "project role value is empty or placeholder"
+
+        cleaned_norm = _normalize_for_match(cleaned)
+        ev_norm = _normalize_for_match(fp.evidence or "")
+        corpus_norm = _normalize_for_match(grounding_corpus or "")
+
+        # 1. Exact evidence traceability required for project.role (no hallucinated role titles)
+        if not ev_norm or not corpus_norm or ev_norm not in corpus_norm:
+            return "project role evidence must match original text exactly"
+        if cleaned_norm not in ev_norm:
+            return f"proposed project role '{cleaned}' is not explicitly supported in evidence snippet"
+
+        # 2. Cannot duplicate project description, bullet clauses, or project title
+        if isinstance(target.current_value, dict):
+            existing_desc = target.current_value.get("existing_description") or target.current_value.get("description")
+            if existing_desc:
+                desc_norm = _normalize_for_match(str(existing_desc))
+                if cleaned_norm == desc_norm or (len(cleaned_norm) >= 20 and cleaned_norm in desc_norm):
+                    return "project role duplicates project description"
+            proj_title = target.current_value.get("title")
+            if proj_title and cleaned_norm == _normalize_for_match(str(proj_title)):
+                return "project role duplicates project title"
+        elif isinstance(target.current_value, str) and len(cleaned_norm) >= 25:
+            if cleaned_norm in _normalize_for_match(target.current_value):
+                # Reject full bullet copy from unresolved snippet
+                if _PROJECT_ROLE_ACTION_VERB_RE.match(cleaned) or cleaned.endswith("."):
+                    return "project role duplicates descriptive project bullet"
+
+        # 3. Reject full sentences or action-verb descriptive bullets
+        if _PROJECT_ROLE_ACTION_VERB_RE.match(cleaned):
+            return f"project role '{cleaned}' starts with an action verb (descriptive bullet, not a role title)"
+        if len(cleaned.split()) > 6 or len(cleaned) > 60 or (cleaned.endswith(".") and len(cleaned.split()) >= 4):
+            return f"project role '{cleaned}' resembles a descriptive sentence rather than a concise role title"
+        if _PROJECT_ROLE_CLAUSE_RE.search(cleaned) and len(cleaned.split()) >= 4:
+            return f"project role '{cleaned}' describes deliverables rather than a role title"
+
+        # 4. Reject pure technology/tool names masquerading as a role
+        tech_parts = [p.strip().lower() for p in re.split(r"[,/|;&]+", cleaned) if p.strip()]
+        if tech_parts and all(tp in _CANONICAL_SKILL_LOWER for tp in tech_parts):
+            return f"project role '{cleaned}' is a technology name, not a role title"
 
         return None

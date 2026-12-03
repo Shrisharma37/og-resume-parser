@@ -7,7 +7,7 @@ Preserves existing data, separates local vs global skills, and standardizes grad
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Set, Union
 
 from src.domain_models import (
     CanonicalResume,
@@ -34,6 +34,23 @@ from src.schemas import (
     ResumeOutput as LegacyResumeOutput,
     TechnicalSkills as LegacyTechnicalSkills,
 )
+
+_VALID_SKILL_CATEGORIES: Set[str] = {
+    "languages",
+    "frameworks_libraries",
+    "databases",
+    "cloud_devops",
+    "ai_ml_data",
+    "mobile",
+    "testing_qa",
+    "security",
+    "developer_tools",
+    "design_product",
+    "other",
+}
+_VALID_SKILL_PROFICIENCIES: Set[str] = {"beginner", "intermediate", "advanced", "expert", "unknown"}
+_VALID_MATCH_TYPES: Set[str] = {"explicit", "alias", "semantic", "unsupported"}
+_CORE_DETAIL_KEYS: Set[str] = {"canonical_name", "category", "aliases", "confidence", "match_type", "evidence", "proficiency"}
 
 PERCENTAGE_RE = re.compile(r"([0-9]{1,3}(?:\.[0-9]+)?)\s*%", re.IGNORECASE)
 SLASH_GRADE_RE = re.compile(
@@ -230,12 +247,90 @@ class LegacyResumeAdapter:
                 )
             )
 
-        # 3. Skills Mapping (global technical skills)
+        # 3. Skills Mapping (global technical skills + full skill_details preservation)
         skills_list: List[Skill] = []
         skill_ev_map = legacy_model.technical_skills.skill_evidence or {}
-        for tech in legacy_model.technical_skills.technologies:
+        raw_skill_details = list(legacy_model.technical_skills.skill_details or [])
+        details_by_name: Dict[str, Dict[str, Any]] = {}
+        detail_extras_by_name: Dict[str, Dict[str, Any]] = {}
+        ordered_techs: List[str] = list(legacy_model.technical_skills.technologies or [])
+
+        for d in raw_skill_details:
+            if not isinstance(d, dict):
+                continue
+            d_name = str(d.get("canonical_name") or "").strip()
+            if not d_name:
+                continue
+            d_low = d_name.lower()
+            if d_low not in details_by_name:
+                details_by_name[d_low] = d
+            extra_fields = {k: v for k, v in d.items() if k not in _CORE_DETAIL_KEYS}
+            if "proficiency" in d:
+                extra_fields["_explicit_proficiency"] = True
+            if extra_fields:
+                detail_extras_by_name[d_low] = extra_fields
+            if not any(t.strip().lower() == d_low for t in ordered_techs):
+                ordered_techs.append(d_name)
+
+        seen_skills: Set[str] = set()
+        for tech in ordered_techs:
             clean_tech = tech.strip()
-            if clean_tech:
+            if not clean_tech:
+                continue
+            tech_low = clean_tech.lower()
+            if tech_low in seen_skills:
+                continue
+            seen_skills.add(tech_low)
+
+            detail = details_by_name.get(tech_low)
+            if detail is not None:
+                raw_cat = detail.get("category")
+                cat: SkillCategory = (
+                    raw_cat if isinstance(raw_cat, str) and raw_cat in _VALID_SKILL_CATEGORIES else _categorize_skill(clean_tech)
+                )  # type: ignore[assignment]
+                raw_prof = detail.get("proficiency")
+                proficiency = (
+                    raw_prof if isinstance(raw_prof, str) and raw_prof in _VALID_SKILL_PROFICIENCIES else "unknown"
+                )
+                try:
+                    confidence = float(detail.get("confidence", 1.0))
+                except (TypeError, ValueError):
+                    confidence = 1.0
+                aliases = [str(a) for a in (detail.get("aliases") or []) if a]
+                default_mt = detail.get("match_type")
+                default_match_type = default_mt if isinstance(default_mt, str) and default_mt in _VALID_MATCH_TYPES else "explicit"
+
+                ev_objs: List[SkillEvidence] = []
+                for ev in detail.get("evidence") or []:
+                    if isinstance(ev, SkillEvidence):
+                        ev_objs.append(ev)
+                    elif isinstance(ev, dict) and ev.get("text"):
+                        ev_mt = ev.get("match_type")
+                        ev_objs.append(
+                            SkillEvidence(
+                                text=str(ev["text"]),
+                                source_section=ev.get("source_section") or "skills",
+                                match_type=ev_mt if isinstance(ev_mt, str) and ev_mt in _VALID_MATCH_TYPES else default_match_type,  # type: ignore[arg-type]
+                                page=ev.get("page"),
+                                start=ev.get("start"),
+                                end=ev.get("end"),
+                            )
+                        )
+                if not ev_objs:
+                    ev_txt = skill_ev_map.get(clean_tech) or skill_ev_map.get(tech)
+                    if ev_txt:
+                        ev_objs = [SkillEvidence(text=ev_txt, source_section="skills", match_type=default_match_type)]  # type: ignore[arg-type]
+                skills_list.append(
+                    Skill(
+                        canonical_name=clean_tech,
+                        category=cat,
+                        aliases=aliases,
+                        confidence=confidence,
+                        evidence=ev_objs,
+                        proficiency=proficiency,  # type: ignore[arg-type]
+                    )
+                )
+            else:
                 cat = _categorize_skill(clean_tech)
                 ev_txt = skill_ev_map.get(clean_tech) or skill_ev_map.get(tech)
                 ev_objs = [SkillEvidence(text=ev_txt, source_section="skills")] if ev_txt else []
@@ -303,6 +398,9 @@ class LegacyResumeAdapter:
         # 6. Metadata Mapping (enforce schema_version="2.0")
         meta_dict = legacy_model.metadata.model_dump()
         meta_dict["schema_version"] = CURRENT_SCHEMA_VERSION
+        meta_dict["_has_skill_details"] = bool(raw_skill_details)
+        if detail_extras_by_name:
+            meta_dict["_skill_details_extra"] = detail_extras_by_name
         if extra_metadata:
             meta_dict.setdefault("extra", {}).update(extra_metadata)
 
@@ -349,14 +447,55 @@ class LegacyResumeAdapter:
                 )
             )
 
-        # 3. Technical Skills Mapping
-        global_techs = [s.canonical_name for s in canonical_resume.skills]
-        skill_ev_map = {
-            s.canonical_name: s.evidence[0].text
-            for s in canonical_resume.skills
-            if s.evidence and s.evidence[0].text
-        }
-        legacy_skills = LegacyTechnicalSkills(technologies=global_techs, skill_evidence=skill_ev_map)
+        # 3. Technical Skills Mapping (preserve technologies, skill_evidence, and skill_details)
+        global_techs: List[str] = []
+        skill_ev_map: Dict[str, str] = {}
+        skill_details_list: List[Dict[str, Any]] = []
+        seen_skill_names: Set[str] = set()
+
+        has_details_flag = canonical_resume.metadata.get("_has_skill_details")
+        detail_extras_map = canonical_resume.metadata.get("_skill_details_extra") or {}
+        emit_skill_details = (
+            has_details_flag is True
+            or (has_details_flag is None and any(bool(s.evidence) for s in canonical_resume.skills))
+        )
+
+        for s in canonical_resume.skills:
+            c_name = s.canonical_name.strip()
+            if not c_name:
+                continue
+            c_low = c_name.lower()
+            if c_low in seen_skill_names:
+                continue
+            seen_skill_names.add(c_low)
+
+            global_techs.append(c_name)
+            if s.evidence and s.evidence[0].text:
+                skill_ev_map[c_name] = s.evidence[0].text
+
+            if emit_skill_details:
+                detail_entry: Dict[str, Any] = {
+                    "canonical_name": c_name,
+                    "category": s.category,
+                    "confidence": s.confidence,
+                    "match_type": s.evidence[0].match_type if s.evidence else "explicit",
+                    "evidence": [e.model_dump() for e in s.evidence],
+                }
+                if s.aliases:
+                    detail_entry["aliases"] = list(s.aliases)
+                extra = detail_extras_map.get(c_low) or {}
+                if (s.proficiency and s.proficiency != "unknown") or extra.get("_explicit_proficiency"):
+                    detail_entry["proficiency"] = s.proficiency
+                for ek, ev in extra.items():
+                    if ek != "_explicit_proficiency" and ek not in detail_entry:
+                        detail_entry[ek] = ev
+                skill_details_list.append(detail_entry)
+
+        legacy_skills = LegacyTechnicalSkills(
+            technologies=global_techs,
+            skill_evidence=skill_ev_map,
+            skill_details=skill_details_list,
+        )
 
         # 4. Experience Mapping
         legacy_exp: List[LegacyExperience] = []

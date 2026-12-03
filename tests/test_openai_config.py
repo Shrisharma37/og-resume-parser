@@ -177,7 +177,10 @@ def test_streamlit_frontend_has_no_openai_key_prompt_and_renders_without_key(mon
     monkeypatch.setenv("MONGO_URI", "")
 
     ui_path = Path(__file__).resolve().parent.parent / "ui" / "streamlit_app.py"
-    with patch("src.database.MongoDBClient.ping", return_value=False):
+    with (
+        patch("dotenv.load_dotenv"),
+        patch("src.database.MongoDBClient.ping", return_value=False),
+    ):
         app = AppTest.from_file(ui_path).run(timeout=15)
     assert not app.exception
     assert len(app.text_input) == 0

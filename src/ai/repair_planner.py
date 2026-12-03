@@ -79,6 +79,65 @@ class RepairRequest(BaseModel):
     metadata: Dict[str, Any] = Field(default_factory=dict)
 
 
+_ROLE_MARKER_RE = re.compile(
+    r"(?:\b(?:my\s+role|role|position)(?:\s*:\s*|\s+[–—-]\s+)[A-Za-z]|\b(?:worked|served|acted)\s+as\s+(?:a\s+|an\s+|the\s+)?[A-Za-z])",
+    re.IGNORECASE,
+)
+_ROLE_TITLE_PHRASE_RE = re.compile(
+    r"\b(?:backend|frontend|front-end|full[\s-]*stack|ml|ai|machine\s+learning|data|software|systems|devops|cloud|mobile|android|ios|web|platform|embedded|security|qa|test|research|project|team|tech|technical|lead|sole|principal|senior|junior|student|associate)?\s*"
+    r"(?:developer|engineer|lead|architect|scientist|designer|analyst|manager|intern|researcher|contributor|maintainer|creator|author|owner|coordinator|scrum\s+master)\b",
+    re.IGNORECASE,
+)
+_DESC_BULLET_START_RE = re.compile(
+    r"^(?:[•·\-\*▪\u2022]+\s*)?(?:built|developed|designed|implemented|created|engineered|architected|deployed|managed|configured|integrated|automated|wrote|optimized|improved|reduced|increased|analyzed|trained|evaluated|tested|using|used)\b",
+    re.IGNORECASE,
+)
+
+
+def _has_explicit_project_role_signal_text(text: str) -> bool:
+    """Return True only when project text contains explicit evidence of a distinct role/title."""
+    if not text or not text.strip():
+        return False
+    if _ROLE_MARKER_RE.search(text):
+        return True
+
+    # Inspect structured header/delimiter segments or standalone parenthetical tags (never prose bullets)
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or _DESC_BULLET_START_RE.match(line):
+            continue
+        # Parenthetical role on header line e.g. "SmartBot (ML Engineer)"
+        for paren in re.findall(r"\(([^()]{2,50})\)", line):
+            if _ROLE_TITLE_PHRASE_RE.search(paren) and not _DESC_BULLET_START_RE.match(paren.strip()):
+                return True
+        # Delimited header segment e.g. "LedgerFlow | Backend Developer" or "App — Project Lead"
+        parts = [p.strip() for p in re.split(r"[|—–]|(?:\s-\s)", line) if p.strip()]
+        if len(parts) >= 2:
+            for seg in parts[1:]:
+                if len(seg.split()) <= 5 and _ROLE_TITLE_PHRASE_RE.search(seg) and not _DESC_BULLET_START_RE.match(seg):
+                    return True
+    return False
+
+
+def _has_explicit_project_role_signal(proj: Any, raw_text: str = "") -> bool:
+    """Checks project source_evidence (or header lines in raw_text) for an explicit role signal."""
+    parts: List[str] = []
+    if getattr(proj, "source_evidence", None):
+        parts.append(str(proj.source_evidence))
+    else:
+        if getattr(proj, "title", None):
+            parts.append(str(proj.title))
+        if raw_text and getattr(proj, "title", None):
+            title_low = str(proj.title).strip().lower()
+            for idx, ln in enumerate(raw_text.splitlines()):
+                if title_low and title_low in ln.lower():
+                    parts.extend(raw_text.splitlines()[idx : idx + 4])
+                    break
+        if getattr(proj, "description", None):
+            parts.append(str(proj.description))
+    return _has_explicit_project_role_signal_text("\n".join(parts))
+
+
 def _is_date_inverted(start_date: Optional[str], end_date: Optional[str]) -> bool:
     """Checks whether start_date is strictly greater than end_date chronologically."""
     if not start_date or not end_date:
@@ -307,7 +366,7 @@ class RepairPlanner:
 
             if not title or title.lower() in _PLACEHOLDER_PROJECTS:
                 missing_fields.append("title")
-            if not proj.role:
+            if not proj.role and _has_explicit_project_role_signal(proj, raw_text):
                 missing_fields.append("role")
             if not proj.description or len(proj.description.strip()) < 15:
                 missing_fields.append("description")
@@ -324,7 +383,11 @@ class RepairPlanner:
                         entity_index=idx,
                         fields=missing_fields,
                         reason="missing" if "title" in missing_fields else "low_confidence",
-                        current_value={"title": proj.title, "role": proj.role},
+                        current_value={
+                            "title": proj.title,
+                            "role": proj.role,
+                            "existing_description": proj.description,
+                        },
                         heuristic_confidence=proj.confidence or 0.35,
                     )
                 )
@@ -335,11 +398,14 @@ class RepairPlanner:
             raw_lines = u_proj.get("raw_lines", [])
             snippet = "\n".join(raw_lines)
             context_snippets.append(snippet)
+            unresolved_fields = ["title", "description", "technologies"]
+            if _has_explicit_project_role_signal_text(snippet):
+                unresolved_fields.insert(1, "role")
             targets.append(
                 RepairTarget(
                     entity_type="project",
                     entity_index=len(canonical_resume.projects) + u_idx,
-                    fields=["title", "role", "description", "technologies"],
+                    fields=unresolved_fields,
                     reason="validation_failed",
                     current_value=snippet,
                     heuristic_confidence=u_proj.get("confidence", 0.2),

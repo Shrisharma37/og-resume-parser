@@ -172,6 +172,14 @@ def apply_patches(
                     elif f_name in ("title", "name"):
                         proj.title = str(val)
                         applied = True
+                    elif f_name == "role":
+                        clean_role = str(val or "").strip()
+                        if clean_role and (
+                            not proj.description
+                            or clean_role.lower() != proj.description.strip().lower()
+                        ):
+                            proj.role = clean_role
+                            applied = True
                     else:
                         applied = _apply_field_to_object(proj, f_name, val)
                     if applied and fp.evidence and not proj.source_evidence:
@@ -193,6 +201,14 @@ def apply_patches(
                     elif f_name in ("title", "name"):
                         proj.title = str(val)
                         applied = True
+                    elif f_name == "role":
+                        clean_role = str(val or "").strip()
+                        if clean_role and (
+                            not proj.description
+                            or clean_role.lower() != proj.description.strip().lower()
+                        ):
+                            proj.role = clean_role
+                            applied = True
                     else:
                         applied = _apply_field_to_object(proj, f_name, val)
 

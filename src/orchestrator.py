@@ -38,12 +38,17 @@ from src.ai.repair_validator import RepairValidator
 from src.extractors.docx_extractor import extract_docx_data
 from src.extractors.image_extractor import SUPPORTED_IMAGE_EXTENSIONS, extract_image_data
 from src.extractors.pdf_extractor import extract_pdf_data
-from src.normalization.data_normalizer import normalize_resume_data
+from src.normalization.data_normalizer import (
+    _parse_achievements,
+    _parse_certification_entry,
+    normalize_resume_data,
+)
 from src.normalization.text_normalizer import DocType, normalize_resume_text
 from src.parsers.experience_parser import parse_experience_candidates
 from src.parsers.heuristic_parser import (
     clean_summary_text,
     extract_education,
+    extract_embedded_achievements,
     extract_experience_fallback,
     extract_list_items,
     extract_profile,
@@ -54,7 +59,16 @@ from src.parsers.llm_parser import ResumeLLMParser
 from src.parsers.projects_parser import parse_projects_candidates
 from src.parsers.section_mapper import segment_resume_sections
 from src.parsers.skills_parser import extract_skills_with_evidence
-from src.schemas import CURRENT_SCHEMA_VERSION, Experience, Metadata, Project, ResumeOutput, TechnicalSkills
+from src.schemas import (
+    AchievementDetail,
+    CURRENT_SCHEMA_VERSION,
+    CertificationDetail,
+    Experience,
+    Metadata,
+    Project,
+    ResumeOutput,
+    TechnicalSkills,
+)
 from src.validation.resume_validator import validate_resume
 
 logger = logging.getLogger(__name__)
@@ -256,15 +270,25 @@ class ResumeParserOrchestrator:
         if len(validated_ai) == len(heuristic_items):
             merged: List[Experience] = []
             for h_item, a_item in zip(heuristic_items, validated_ai):
+                h_comp = (h_item.company or "").strip().lower()
+                company_val = a_item.company if h_comp in _PLACEHOLDER_COMPANIES else h_item.company
+                exp_type = h_item.experience_type or a_item.experience_type or "full_time"
                 merged.append(
                     Experience(
-                        company=a_item.company if h_item.company in _PLACEHOLDER_COMPANIES else h_item.company,
+                        company=company_val,
+                        organization=h_item.organization or a_item.organization or company_val,
                         role=h_item.role or a_item.role,
-                        experience_type=h_item.experience_type or a_item.experience_type,
+                        experience_type=exp_type,
+                        employment_type=h_item.employment_type or a_item.employment_type or exp_type,
                         start_date=h_item.start_date or a_item.start_date,
                         end_date=h_item.end_date or a_item.end_date,
                         description=h_item.description or a_item.description,
+                        responsibilities=h_item.responsibilities or a_item.responsibilities,
+                        achievements=h_item.achievements or a_item.achievements,
                         technologies=h_item.technologies or a_item.technologies,
+                        technology_evidence=h_item.technology_evidence,
+                        low_confidence_technologies=h_item.low_confidence_technologies,
+                        source_evidence=h_item.source_evidence,
                     )
                 )
             return merged
@@ -302,14 +326,26 @@ class ResumeParserOrchestrator:
         if len(validated_ai) == len(heuristic_items):
             merged: List[Project] = []
             for h_item, a_item in zip(heuristic_items, validated_ai):
+                h_title_low = (h_item.title or h_item.name or "").strip().lower()
+                title_val = a_item.title if h_title_low in _PLACEHOLDER_PROJECTS else (h_item.title or a_item.title)
                 merged.append(
                     Project(
-                        title=a_item.title if h_item.title.lower() in _PLACEHOLDER_PROJECTS else h_item.title,
-                        name=h_item.name or a_item.name,
+                        title=title_val,
+                        name=h_item.name or a_item.name or title_val,
+                        subtitle=h_item.subtitle or a_item.subtitle,
                         role=h_item.role or a_item.role,
                         description=h_item.description or a_item.description,
+                        problem_statement=h_item.problem_statement or a_item.problem_statement,
                         technologies=h_item.technologies or a_item.technologies,
+                        features=h_item.features or a_item.features,
+                        implementation_details=h_item.implementation_details or a_item.implementation_details,
+                        contributions=h_item.contributions or a_item.contributions,
+                        achievements=h_item.achievements or a_item.achievements,
                         link=h_item.link or a_item.link,
+                        url=h_item.url or a_item.url or h_item.link or a_item.link,
+                        technology_evidence=h_item.technology_evidence,
+                        low_confidence_technologies=h_item.low_confidence_technologies,
+                        source_evidence=h_item.source_evidence,
                     )
                 )
             return merged
@@ -424,14 +460,20 @@ class ResumeParserOrchestrator:
         exp_records, exp_unresolved = parse_experience_candidates(exp_text)
         experience: List[Experience] = []
         for rec in exp_records:
+            company_or_org = rec.organization or rec.company
+            exp_type = rec.experience_type or "full_time"
             experience.append(
                 Experience(
                     company=rec.company,
+                    organization=company_or_org,
                     role=rec.title,
-                    experience_type=rec.experience_type or "full_time",
+                    experience_type=exp_type,
+                    employment_type=exp_type,
                     start_date=rec.start_date,
                     end_date=rec.end_date,
                     description="\n".join(rec.highlights) if rec.highlights else None,
+                    responsibilities=list(rec.responsibilities or rec.highlights or []),
+                    achievements=list(rec.achievements or []),
                     technologies=rec.technologies or [],
                     technology_evidence=getattr(rec, "technology_evidence", {}) or {},
                     low_confidence_technologies=getattr(rec, "low_confidence_technologies", []) or [],
@@ -448,14 +490,20 @@ class ResumeParserOrchestrator:
             for vr in vol_records:
                 key = ((vr.company or "").lower(), (vr.title or "").lower())
                 if key not in existing_exp_keys:
+                    vr_org = vr.organization or vr.company
+                    vr_type = vr.experience_type or "volunteer"
                     experience.append(
                         Experience(
                             company=vr.company,
+                            organization=vr_org,
                             role=vr.title,
-                            experience_type=vr.experience_type or "volunteer",
+                            experience_type=vr_type,
+                            employment_type=vr_type,
                             start_date=vr.start_date,
                             end_date=vr.end_date,
                             description="\n".join(vr.highlights) if vr.highlights else None,
+                            responsibilities=list(vr.responsibilities or vr.highlights or []),
+                            achievements=list(vr.achievements or []),
                             technologies=vr.technologies or [],
                             technology_evidence=getattr(vr, "technology_evidence", {}) or {},
                             low_confidence_technologies=getattr(vr, "low_confidence_technologies", []) or [],
@@ -474,15 +522,60 @@ class ResumeParserOrchestrator:
                 Project(
                     title=pr.name or pr.title,
                     name=pr.name or pr.title,
+                    subtitle=getattr(pr, "subtitle", None),
                     role=pr.role,
                     description=desc,
+                    problem_statement=getattr(pr, "problem_statement", None),
                     technologies=pr.technologies or [],
+                    features=list(getattr(pr, "features", []) or []),
+                    implementation_details=list(getattr(pr, "implementation_details", []) or []),
+                    contributions=list(getattr(pr, "contributions", []) or []),
+                    achievements=list(getattr(pr, "achievements", []) or []),
                     technology_evidence=getattr(pr, "technology_evidence", {}) or {},
                     low_confidence_technologies=getattr(pr, "low_confidence_technologies", []) or [],
                     link=pr.link,
+                    url=pr.link,
                     source_evidence="\n".join(pr.raw_lines) if pr.raw_lines else None,
                 )
             )
+
+        # Enrich achievements with explicit embedded achievements (GATE scores, DSA counts, etc.)
+        achievements = extract_embedded_achievements(
+            sections,
+            projects=projects,
+            experience=experience,
+            certifications=certifications,
+            existing_achievements=achievements,
+        )
+
+        # Build structured certification_details & achievement_details for lossless JSON & DB persistence
+        proj_names = [p.name or p.title for p in projects if (p.name or p.title)]
+        certification_details = [
+            CertificationDetail(
+                name=cd["name"],
+                issuing_organization=cd.get("issuing_organization"),
+                issue_date=cd.get("issue_date"),
+                year=cd.get("year"),
+                expiration_date=cd.get("expiration_date"),
+                credential_id=cd.get("credential_id"),
+                credential_url=cd.get("credential_url"),
+                skills=cd.get("skills", []),
+            )
+            for cd in (_parse_certification_entry(c) for c in certifications)
+        ]
+        achievement_details = [
+            AchievementDetail(
+                title=ad["title"],
+                description=ad.get("description") or ad.get("details"),
+                organization=ad.get("organization"),
+                position=ad.get("position"),
+                score=ad.get("score"),
+                year=ad.get("year"),
+                associated_project=ad.get("associated_project"),
+                category=ad.get("category"),
+            )
+            for ad in _parse_achievements(achievements, project_names=proj_names)
+        ]
         metrics["timings_ms"]["heuristic_parsing"] = round((time.perf_counter() - t2) * 1000, 2)
 
         # Step 4: Assemble preliminary output and run Pre-Repair Multi-Layer Validation
@@ -564,7 +657,9 @@ class ResumeParserOrchestrator:
             projects=projects,
             experience=experience,
             certifications=certifications,
+            certification_details=certification_details,
             achievements=achievements,
+            achievement_details=achievement_details,
             metadata=metadata,
         )
 

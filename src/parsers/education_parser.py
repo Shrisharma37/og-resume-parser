@@ -107,19 +107,37 @@ def extract_degree_and_field(text: str) -> Tuple[Optional[str], Optional[str]]:
     degree: Optional[str] = None
     field: Optional[str] = None
 
+    # 0. Prioritize explicit Class X / Class XII / 10th / 12th markers before school-name words
+    # (prevents "Class X — St. Paul Senior Secondary School" from matching "Senior Secondary")
+    explicit_sec = re.search(
+        r"\b(Class\s+(?:XII|X|12(?:th)?|10(?:th)?)|12th|10th|10\s*\+\s*2|HSC|SSC)\b",
+        text,
+        re.IGNORECASE,
+    )
+    if explicit_sec:
+        degree = explicit_sec.group(1).strip()
+
     # 1. Match core degree patterns (ordered compound-first)
-    for pat in _COMPILED_DEGREE_PATTERNS:
-        match = pat.search(text)
-        if match:
-            degree = match.group(1).strip()
-            in_match = re.search(
-                rf"{re.escape(degree)}\s+(?:in|of|–|-)\s+([^,\n\(\)\|]+)", text, re.I
-            )
-            if in_match:
-                candidate_field = in_match.group(1).strip()
-                if not is_institution_line(candidate_field) and not extract_grade(candidate_field):
-                    field = candidate_field
-            break
+    if not degree:
+        for pat in _COMPILED_DEGREE_PATTERNS:
+            match = pat.search(text)
+            if match:
+                cand = match.group(1).strip()
+                # Ignore "Senior Secondary" / "High School" when it's part of an institution name
+                tail_after = text[match.end():].lstrip()
+                if cand.lower() in ("senior secondary", "higher secondary", "high school") and re.match(
+                    r"^(?:school|academy|convent|vidyalaya|public|institution)\b", tail_after, re.IGNORECASE
+                ):
+                    continue
+                degree = cand
+                in_match = re.search(
+                    rf"{re.escape(degree)}\s+(?:in|of|–|-)\s+([^,\n\(\)\|]+)", text, re.I
+                )
+                if in_match:
+                    candidate_field = in_match.group(1).strip()
+                    if not is_institution_line(candidate_field) and not extract_grade(candidate_field):
+                        field = candidate_field
+                break
 
     # 1b. Strict uppercase acronyms (e.g. 'BE', 'BS', 'ME', 'MS', 'BA', 'MA')
     if not degree:
@@ -360,29 +378,95 @@ def parse_education_section(education_text: str) -> List[EducationItem]:
             if fld:
                 field_val = fld
 
-        # Nearest institution
+        # Nearest institution (strip date, CGPA, percentage tails without altering clean names)
         inst_val = blk.institution_candidates[0] if blk.institution_candidates else None
         if inst_val:
-            # Clean institution line of date / grade tails if any
-            inst_val = re.sub(r"\b(?:19|20)\d{2}\b.*$", "", inst_val).strip().rstrip("|-–,")
+            inst_val = re.sub(r"\b(?:19|20)\d{2}\b.*$", "", inst_val).strip()
+            inst_val = re.sub(
+                r"[-–—|,(]*\s*(?:cgpa|gpa|percentage|aggregate|marks)\s*[:\-]?\s*\d+(?:\.\d+)?(?:\s*/\s*\d+(?:\.\d+)?)?\s*%?.*$",
+                "",
+                inst_val,
+                flags=re.IGNORECASE,
+            ).strip()
+            inst_val = re.sub(r"[-–—|,]\s*\d{1,3}(?:\.\d+)?\s*%.*$", "", inst_val).strip()
+            inst_val = inst_val.rstrip("|-–,(").strip() or None
 
-        # Nearest dates
+        # Nearest dates and integer years
         start_d, end_d = None, None
         if blk.date_candidates:
             start_d, end_d = blk.date_candidates[0]
 
-        # Nearest grade
+        def _extract_year_int(val: Optional[str]) -> Optional[int]:
+            if not val:
+                return None
+            m = re.search(r"\b((?:19|20)\d{2})\b", str(val))
+            return int(m.group(1)) if m else None
+
+        start_yr = _extract_year_int(start_d)
+        end_yr = _extract_year_int(end_d)
+        if end_yr is None and start_yr is not None and end_d is None and blk.raw_lines:
+            # Single year mentioned in entry (e.g. "2023" for Class XII) -> graduation/end year
+            raw_joined_dates = " ".join(blk.raw_lines)
+            if not re.search(r"\b(?:19|20)\d{2}\s*[-–—to]+\s*(?:(?:19|20)\d{2}|present|current|ongoing)\b", raw_joined_dates, re.IGNORECASE):
+                end_yr = start_yr
+                start_yr = None
+
+        # Nearest grade -> structured cgpa / percentage
         grade_val = blk.grade_candidates[0] if blk.grade_candidates else None
+        cgpa_val: Optional[float] = None
+        pct_val: Optional[float] = None
+        if grade_val:
+            pct_m = re.search(r"(\d{1,3}(?:\.\d+)?)\s*%", grade_val)
+            cgpa_m = re.search(r"(?:cgpa|gpa)?\s*[:\-]?\s*(\d{1,2}(?:\.\d+)?)(?:\s*/\s*(\d{1,2}(?:\.\d+)?))?", grade_val, re.IGNORECASE)
+            if pct_m:
+                try:
+                    pct_val = float(pct_m.group(1))
+                except ValueError:
+                    pass
+            elif cgpa_m and ("cgpa" in grade_val.lower() or "gpa" in grade_val.lower() or "/" in grade_val):
+                try:
+                    num = float(cgpa_m.group(1))
+                    if num <= 10.0:
+                        cgpa_val = num
+                except ValueError:
+                    pass
+
+        # Explicit backlogs if stated
+        backlogs_val: Optional[int] = None
+        raw_joined = "\n".join(blk.raw_lines) if blk.raw_lines else ""
+        if re.search(r"\b(?:no|zero)\s+backlogs?\b", raw_joined, re.IGNORECASE):
+            backlogs_val = 0
+        else:
+            bl_m = re.search(r"\b(\d+)\s+(?:active\s+)?backlogs?\b|\bbacklogs?\s*[:\-]?\s*(\d+)\b", raw_joined, re.IGNORECASE)
+            if bl_m:
+                backlogs_val = int(bl_m.group(1) or bl_m.group(2))
+
+        # Course label (preserve short explicit course token like B.Tech/M.Tech/Class XII if present)
+        course_val: Optional[str] = degree_val
+        course_alias_m = re.search(
+            r"\b(B\.?Tech|M\.?Tech|B\.?E\.?|M\.?E\.?|B\.?Sc|M\.?Sc|B\.?C\.A|M\.?C\.A|B\.?Com|M\.?B\.?A|Ph\.?D|Class\s*(?:XII|X|12th|10th)|12th|10th)\b",
+            raw_joined,
+            re.IGNORECASE,
+        )
+        if course_alias_m:
+            course_val = course_alias_m.group(1)
 
         items.append(
             EducationItem(
                 institution=inst_val,
                 degree=degree_val,
+                course=course_val,
                 field_of_study=field_val,
+                specialization=field_val,
                 start_date=start_d,
                 end_date=end_d,
+                start_year=start_yr,
+                end_year=end_yr,
                 grade_or_gpa=grade_val,
-                source_evidence="\n".join(blk.raw_lines) if blk.raw_lines else None,
+                cgpa=cgpa_val,
+                percentage=pct_val,
+                backlogs=backlogs_val,
+                source_evidence=raw_joined or None,
             )
         )
 

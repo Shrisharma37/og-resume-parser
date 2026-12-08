@@ -70,6 +70,12 @@ _GENERIC_TITLES: Set[str] = {
     "course projects",
     "major project",
     "minor project",
+    "github",
+    "live demo",
+    "repo",
+    "repository",
+    "url",
+    "link",
 }
 
 
@@ -78,6 +84,7 @@ class ProjectCandidate:
     """Internal candidate representation holding source spans and unresolved fragments."""
     raw_lines: List[str] = field(default_factory=list)
     name: Optional[str] = None
+    subtitle: Optional[str] = None
     role: Optional[str] = None
     description: Optional[str] = None
     technologies: List[str] = field(default_factory=list)
@@ -94,9 +101,15 @@ class Project(BaseModel):
 
     name: Optional[str] = None
     title: Optional[str] = None
+    subtitle: Optional[str] = None
     role: Optional[str] = None
     description: Optional[str] = None
+    problem_statement: Optional[str] = None
     technologies: List[str] = Field(default_factory=list)
+    features: List[str] = Field(default_factory=list)
+    implementation_details: List[str] = Field(default_factory=list)
+    contributions: List[str] = Field(default_factory=list)
+    achievements: List[str] = Field(default_factory=list)
     start_date: Optional[str] = None
     end_date: Optional[str] = None
     highlights: List[str] = Field(default_factory=list)
@@ -529,8 +542,14 @@ def parse_projects_candidates(
             last_was_bullet = False
             continue
 
-        # Pure URL line belongs to current project
-        if line_link and _URL_RE.fullmatch(clean_text.strip()):
+        # Pure or labeled URL line (e.g. "https://..." or "GitHub: https://...") belongs to current project
+        stripped_url_line = re.sub(
+            r"^(?:github|repo(?:sitory)?|live(?:\s+demo)?|demo|url|link|source|website|project\s+link|deployed)\s*[:\-]\s*",
+            "",
+            clean_text.strip(),
+            flags=re.IGNORECASE,
+        ).strip()
+        if line_link and _URL_RE.fullmatch(stripped_url_line):
             if current_candidate:
                 if not current_candidate.link:
                     current_candidate.link = line_link
@@ -589,6 +608,7 @@ def parse_projects_candidates(
                         current_candidate.technologies.extend(techs)
                     else:
                         current_candidate.name = f"{parts[0]} — {part1}"
+                        current_candidate.subtitle = part1
             last_was_bullet = False
         else:
             current_candidate.raw_lines.append(line)
@@ -652,12 +672,19 @@ def parse_projects_candidates(
             continue
 
         final_title = cand.name if (cand.name and cand.name.lower() not in _GENERIC_TITLES) else None
+        sem = _extract_project_semantics(cand.highlights)
         proj_obj = Project(
             name=final_title,
             title=final_title,
+            subtitle=cand.subtitle,
             role=cand.role,
             description="\n".join(cand.highlights) if cand.highlights else None,
+            problem_statement=sem["problem_statement"],
             technologies=cand.technologies,
+            features=sem["features"],
+            implementation_details=sem["implementation_details"],
+            contributions=sem["contributions"],
+            achievements=sem["achievements"],
             start_date=cand.start_date,
             end_date=cand.end_date,
             highlights=cand.highlights,
@@ -669,6 +696,109 @@ def parse_projects_candidates(
         accepted.append(proj_obj)
 
     return accepted, unresolved
+
+
+_PROBLEM_RE = re.compile(
+    r"^(?:problem(?:\s+statement)?|challenge|motivation)\s*[:\-–]\s*(.+)$",
+    re.IGNORECASE,
+)
+_FEATURE_PREFIX_RE = re.compile(
+    r"^(?:key\s+)?(?:features|capabilities|highlights|functionality)\s*[:\-–]\s*(.+)$",
+    re.IGNORECASE,
+)
+_COORD_HEAD_RE = re.compile(
+    r"\b([A-Za-z][A-Za-z0-9\-/]+),\s+([A-Za-z][A-Za-z0-9\-/]+),?\s+and\s+([A-Za-z][A-Za-z0-9\-/]+)\s+"
+    r"(analysis|detection|monitoring|scoring|review|tracking|extraction|indexing|search|reporting|generation|support)\b",
+    re.IGNORECASE,
+)
+_IMPL_VERB_RE = re.compile(
+    r"\b(?:built|implemented|integrated|architected|engineered|developed|deployed|using|via|pipeline|rag|ast|api|database|workflow)\b",
+    re.IGNORECASE,
+)
+_CONTRIB_VERB_RE = re.compile(
+    r"\b(?:designed|developed|built|led|created|implemented|architected|engineered|authored|spearheaded|owned)\b",
+    re.IGNORECASE,
+)
+_PROJ_ACHIEVEMENT_RE = re.compile(
+    r"(?:\b(?:won|winner|runner[\-\s]?up|finalist|rank(?:ed)?|award(?:ed)?|gold|shortlisted|top\s+\d+)\b|"
+    r"\b(?:reduced|improved|increased|boosted|accelerated|achieved|handled|processed)\b[^.]*?\d+(?:\.\d+)?\s*(?:%|x|ms|s|k\+?|\+))",
+    re.IGNORECASE,
+)
+
+
+def _extract_project_semantics(highlights: List[str]) -> Dict[str, Any]:
+    """Deterministically decomposes project highlights into structured semantic fields without inventing content."""
+    problem_statement: Optional[str] = None
+    features: List[str] = []
+    implementation_details: List[str] = []
+    contributions: List[str] = []
+    achievements: List[str] = []
+
+    seen_feat: Set[str] = set()
+    seen_impl: Set[str] = set()
+    seen_contrib: Set[str] = set()
+    seen_ach: Set[str] = set()
+
+    def _add_unique(target: List[str], seen: Set[str], item: str) -> None:
+        val = item.strip().strip("•·-* ")
+        if not val or len(val) < 3:
+            return
+        key = val.lower()
+        if key not in seen:
+            seen.add(key)
+            target.append(val)
+
+    for line in highlights or []:
+        clean = (line or "").strip()
+        if not clean:
+            continue
+        # Strip inline URLs from feature/impl extraction
+        text_no_url = _URL_RE.sub("", clean).strip(" ,|-:")
+        if not text_no_url:
+            continue
+
+        pm = _PROBLEM_RE.match(text_no_url)
+        if pm and not problem_statement:
+            problem_statement = pm.group(1).strip()
+            continue
+
+        fm = _FEATURE_PREFIX_RE.match(text_no_url)
+        if fm:
+            for part in re.split(r"[;,|]+|\s+—\s+", fm.group(1)):
+                _add_unique(features, seen_feat, part)
+            continue
+
+        # Expand coordinated modifier-head phrases e.g. "security, performance, and maintainability analysis"
+        for cm in _COORD_HEAD_RE.finditer(text_no_url):
+            head = cm.group(4)
+            for mod in (cm.group(1), cm.group(2), cm.group(3)):
+                phrase = f"{mod[0].upper() + mod[1:] if mod else mod} {head.lower()}"
+                _add_unique(features, seen_feat, phrase)
+
+        # Extract semicolon or dash-delimited capability clauses when explicitly present
+        if any(sep in text_no_url for sep in ("; ", " — ")):
+            for seg in re.split(r"\s*;\s*|\s+—\s+", text_no_url):
+                if 2 <= len(seg.split()) <= 12:
+                    _add_unique(features, seen_feat, seg)
+        elif not text_no_url.lower().startswith(("built ", "developed ", "designed ", "implemented ", "architected ")) and len(text_no_url.split()) <= 10:
+            _add_unique(features, seen_feat, text_no_url)
+
+        if _IMPL_VERB_RE.search(text_no_url):
+            _add_unique(implementation_details, seen_impl, text_no_url)
+
+        if _CONTRIB_VERB_RE.search(text_no_url):
+            _add_unique(contributions, seen_contrib, text_no_url)
+
+        if _PROJ_ACHIEVEMENT_RE.search(text_no_url):
+            _add_unique(achievements, seen_ach, text_no_url)
+
+    return {
+        "problem_statement": problem_statement,
+        "features": features,
+        "implementation_details": implementation_details,
+        "contributions": contributions,
+        "achievements": achievements,
+    }
 
 
 def parse_projects(raw_text: str) -> List[Project]:

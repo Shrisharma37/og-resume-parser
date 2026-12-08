@@ -147,13 +147,20 @@ class Education(BaseModel):
 
     institution: str | None = None
     degree: str | None = None
+    course: str | None = None
     degree_level: DegreeLevel | None = None
     field_of_study: str | None = None
+    specialization: str | None = None
     start_date: str | None = None
     end_date: str | None = None
+    start_year: int | None = None
+    end_year: int | None = None
     is_current: bool = False
     is_expected: bool = False
     grade: Grade | None = None
+    cgpa: float | None = None
+    percentage: float | None = None
+    backlogs: int | None = None
     source_evidence: str | None = None
 
 
@@ -172,12 +179,15 @@ class Experience(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     company: str | None = None
+    organization: str | None = None
     role: str | None = None
     experience_type: ExperienceType = "full_time"
     start_date: str | None = None
     end_date: str | None = None
     description: str | None = None
+    responsibilities: list[str] = Field(default_factory=list)
     technologies: list[str] = Field(default_factory=list)
+    achievements: list[str] = Field(default_factory=list)
     technology_evidence: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
     low_confidence_technologies: list[dict[str, Any]] = Field(default_factory=list)
     confidence: float = 0.0
@@ -188,9 +198,15 @@ class Project(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     title: str | None = None
+    subtitle: str | None = None
     role: str | None = None
     description: str | None = None
+    problem_statement: str | None = None
     technologies: list[str] = Field(default_factory=list)
+    features: list[str] = Field(default_factory=list)
+    implementation_details: list[str] = Field(default_factory=list)
+    contributions: list[str] = Field(default_factory=list)
+    achievements: list[str] = Field(default_factory=list)
     technology_evidence: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
     low_confidence_technologies: list[dict[str, Any]] = Field(default_factory=list)
     link: HttpUrl | None = None
@@ -224,6 +240,8 @@ class CanonicalResume(BaseModel):
     experience: list[Experience] = Field(default_factory=list)
     certifications: list[str] = Field(default_factory=list)
     achievements: list[str] = Field(default_factory=list)
+    achievement_details: list[dict[str, Any]] = Field(default_factory=list)
+    certification_details: list[dict[str, Any]] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 

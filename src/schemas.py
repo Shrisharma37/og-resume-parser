@@ -31,14 +31,21 @@ class Profile(BaseModel):
 class EducationItem(BaseModel):
     institution: Optional[str] = None
     degree: Optional[str] = None
+    course: Optional[str] = None
     field_of_study: Optional[str] = None
+    specialization: Optional[str] = None
     start_date: Optional[str] = None
     end_date: Optional[str] = None
+    start_year: Optional[int] = None
+    end_year: Optional[int] = None
     grade_or_gpa: Optional[str] = None
+    cgpa: Optional[float] = None
+    percentage: Optional[float] = None
+    backlogs: Optional[int] = None
     source_evidence: Optional[str] = None
 
 # -------------------------------------------------------------------------
-# 2. Skills, Experience & Project Contracts (with list/object normalization)
+# 2. Skills, Experience, Project, Achievement & Certification Contracts
 # -------------------------------------------------------------------------
 class TechnicalSkills(BaseModel):
     technologies: List[str] = Field(default_factory=list)
@@ -48,12 +55,19 @@ class TechnicalSkills(BaseModel):
 class Project(BaseModel):
     title: Optional[str] = None
     name: Optional[str] = None
+    subtitle: Optional[str] = None
     role: Optional[str] = None
     description: Optional[str] = None
+    problem_statement: Optional[str] = None
     technologies: List[str] = Field(default_factory=list)
+    features: List[str] = Field(default_factory=list)
+    implementation_details: List[str] = Field(default_factory=list)
+    contributions: List[str] = Field(default_factory=list)
+    achievements: List[str] = Field(default_factory=list)
     technology_evidence: Dict[str, List[Dict[str, Any]]] = Field(default_factory=dict)
     low_confidence_technologies: List[Dict[str, Any]] = Field(default_factory=list)
     link: Optional[str] = None
+    url: Optional[str] = None
     source_evidence: Optional[str] = None
 
     @model_validator(mode="before")
@@ -64,6 +78,10 @@ class Project(BaseModel):
                 data["title"] = data.get("name")
             elif "title" in data and not data["title"] and data.get("name"):
                 data["title"] = data["name"]
+            if not data.get("link") and data.get("url"):
+                data["link"] = data.get("url")
+            elif not data.get("url") and data.get("link"):
+                data["url"] = data.get("link")
             if isinstance(data.get("description"), list):
                 data["description"] = "\n".join(data["description"])
             return data
@@ -75,27 +93,39 @@ class Project(BaseModel):
                 desc = "\n".join(dump["highlights"])
             elif isinstance(desc, list):
                 desc = "\n".join(desc)
+            resolved_url = dump.get("url") or dump.get("link")
             return {
                 "title": title,
                 "name": dump.get("name") or title,
+                "subtitle": dump.get("subtitle"),
                 "role": dump.get("role"),
                 "description": desc,
+                "problem_statement": dump.get("problem_statement"),
                 "technologies": dump.get("technologies") or [],
+                "features": dump.get("features") or [],
+                "implementation_details": dump.get("implementation_details") or [],
+                "contributions": dump.get("contributions") or [],
+                "achievements": dump.get("achievements") or [],
                 "technology_evidence": dump.get("technology_evidence") or {},
                 "low_confidence_technologies": dump.get("low_confidence_technologies") or [],
-                "link": dump.get("link"),
+                "link": resolved_url,
+                "url": resolved_url,
                 "source_evidence": dump.get("source_evidence"),
             }
         return data
 
 class Experience(BaseModel):
     company: Optional[str] = None
+    organization: Optional[str] = None
     role: Optional[str] = None
     experience_type: Optional[str] = "full_time"  # internship, volunteer, other, etc.
+    employment_type: Optional[str] = None
     start_date: Optional[str] = None
     end_date: Optional[str] = None
     description: Optional[str] = None
+    responsibilities: List[str] = Field(default_factory=list)
     technologies: List[str] = Field(default_factory=list)
+    achievements: List[str] = Field(default_factory=list)
     technology_evidence: Dict[str, List[Dict[str, Any]]] = Field(default_factory=dict)
     low_confidence_technologies: List[Dict[str, Any]] = Field(default_factory=list)
     source_evidence: Optional[str] = None
@@ -106,6 +136,10 @@ class Experience(BaseModel):
         if isinstance(data, dict):
             if "role" not in data and "title" in data:
                 data["role"] = data.get("title")
+            if not data.get("company") and data.get("organization"):
+                data["company"] = data.get("organization")
+            if not data.get("employment_type") and data.get("experience_type"):
+                data["employment_type"] = data.get("experience_type")
             if isinstance(data.get("description"), list):
                 data["description"] = "\n".join(data["description"])
             return data
@@ -116,19 +150,52 @@ class Experience(BaseModel):
                 desc = "\n".join(dump["highlights"])
             elif isinstance(desc, list):
                 desc = "\n".join(desc)
+            exp_type = dump.get("experience_type", "full_time")
             return {
-                "company": dump.get("company"),
+                "company": dump.get("company") or dump.get("organization"),
+                "organization": dump.get("organization") or dump.get("company"),
                 "role": dump.get("role") or dump.get("title"),
-                "experience_type": dump.get("experience_type", "full_time"),
+                "experience_type": exp_type,
+                "employment_type": dump.get("employment_type") or exp_type,
                 "start_date": dump.get("start_date"),
                 "end_date": dump.get("end_date"),
                 "description": desc,
+                "responsibilities": dump.get("responsibilities") or dump.get("highlights") or [],
                 "technologies": dump.get("technologies") or [],
+                "achievements": dump.get("achievements") or [],
                 "technology_evidence": dump.get("technology_evidence") or {},
                 "low_confidence_technologies": dump.get("low_confidence_technologies") or [],
                 "source_evidence": dump.get("source_evidence"),
             }
         return data
+
+
+class AchievementDetail(BaseModel):
+    """Structured representation for standalone or embedded candidate achievements."""
+    title: str
+    description: Optional[str] = None
+    organization: Optional[str] = None
+    position: Optional[str] = None
+    score: Optional[str] = None
+    year: Optional[int] = None
+    associated_project: Optional[str] = None
+    category: str = "general"
+    raw: Optional[str] = None
+    source_evidence: Optional[str] = None
+
+
+class CertificationDetail(BaseModel):
+    """Structured representation for certifications retaining name, issuer, dates, IDs, and skills."""
+    name: str
+    issuing_organization: Optional[str] = None
+    issue_date: Optional[str] = None
+    year: Optional[int] = None
+    expiration_date: Optional[str] = None
+    credential_id: Optional[str] = None
+    credential_url: Optional[str] = None
+    skills: List[str] = Field(default_factory=list)
+    raw: Optional[str] = None
+    source_evidence: Optional[str] = None
 
 # -------------------------------------------------------------------------
 # 3. AI Audit Trail, Execution Metadata & Top-Level Output Container
@@ -191,13 +258,17 @@ class ResumeOutput(BaseModel):
     experience: List[Experience] = Field(default_factory=list)
     certifications: List[str] = Field(default_factory=list)
     achievements: List[str] = Field(default_factory=list)
+    achievement_details: List[AchievementDetail] = Field(default_factory=list)
+    certification_details: List[CertificationDetail] = Field(default_factory=list)
     metadata: Metadata
 
 
 # -------------------------------------------------------------------------
-# 4. Target Placement Export JSON Schema & Converter (Strict Format)
-# Maps internal ResumeOutput -> UI / External JSON format without breaking
-# validation, orchestrator telemetry, or MongoDB persistence.
+# 4. Lossless Structured JSON Export Schema & Converter
+# Preserves full candidate data (summary, multi-entry education + schooling,
+# categorized skills, rich project descriptions/features/achievements,
+# experience responsibilities, structured achievements & certification metadata)
+# without exposing internal pipeline telemetry (`metadata`).
 # -------------------------------------------------------------------------
 class ContactDetailsSchema(BaseModel):
     email: Optional[str] = None
@@ -213,6 +284,7 @@ class LinksSchema(BaseModel):
 
 class ProfileTargetSchema(BaseModel):
     full_name: Optional[str] = None
+    summary: Optional[str] = None
     contact: ContactDetailsSchema = Field(default_factory=ContactDetailsSchema)
     links: LinksSchema = Field(default_factory=LinksSchema)
 
@@ -230,22 +302,71 @@ class DegreeSchema(BaseModel):
 class SchoolingSchema(BaseModel):
     class_10_percentage: Optional[float] = None
     class_12_percentage: Optional[float] = None
+    class_10_school: Optional[str] = None
+    class_12_school: Optional[str] = None
+    class_10_year: Optional[int] = None
+    class_12_year: Optional[int] = None
+
+
+class EducationEntrySchema(BaseModel):
+    institution: Optional[str] = None
+    degree: Optional[str] = None
+    course: Optional[str] = None
+    specialization: Optional[str] = None
+    start_year: Optional[int] = None
+    end_year: Optional[int] = None
+    graduation_year: Optional[int] = None
+    cgpa: Optional[float] = None
+    percentage: Optional[float] = None
+    backlogs: Optional[int] = None
 
 
 class EducationTargetSchema(BaseModel):
     degree: DegreeSchema = Field(default_factory=DegreeSchema)
     schooling: SchoolingSchema = Field(default_factory=SchoolingSchema)
+    entries: List[EducationEntrySchema] = Field(default_factory=list)
 
 
 class TechnicalSkillsTargetSchema(BaseModel):
     skills: List[str] = Field(default_factory=list)
+    categories: Dict[str, List[str]] = Field(default_factory=dict)
 
 
 class ProjectTargetItem(BaseModel):
-    skills: List[str] = Field(default_factory=list)
+    name: Optional[str] = None
+    subtitle: Optional[str] = None
+    role: Optional[str] = None
+    description: Optional[str] = None
+    problem_statement: Optional[str] = None
+    technologies: List[str] = Field(default_factory=list)
+    features: List[str] = Field(default_factory=list)
+    implementation_details: List[str] = Field(default_factory=list)
+    contributions: List[str] = Field(default_factory=list)
+    achievements: List[str] = Field(default_factory=list)
+    url: Optional[str] = None
+
+
+class ExperienceTargetItem(BaseModel):
+    company: Optional[str] = None
+    organization: Optional[str] = None
+    role: Optional[str] = None
+    employment_type: Optional[str] = None
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    description: Optional[str] = None
+    responsibilities: List[str] = Field(default_factory=list)
+    technologies: List[str] = Field(default_factory=list)
+    achievements: List[str] = Field(default_factory=list)
 
 
 class CertificationTargetItem(BaseModel):
+    name: str
+    issuing_organization: Optional[str] = None
+    issue_date: Optional[str] = None
+    year: Optional[int] = None
+    expiration_date: Optional[str] = None
+    credential_id: Optional[str] = None
+    credential_url: Optional[str] = None
     skills: List[str] = Field(default_factory=list)
 
 
@@ -272,26 +393,43 @@ def _extract_float_score(grade_str: Optional[str]) -> Optional[float]:
     return float(m.group(1)) if m else None
 
 
+def _split_project_title_subtitle(title: Optional[str], subtitle: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    if subtitle:
+        if title and subtitle in title:
+            short = re.split(r"\s*[—–·|]\s*", title, maxsplit=1)[0].strip()
+            return short or title, subtitle
+        return title, subtitle
+    if title:
+        for sep in (" — ", " – ", " · "):
+            if sep in title:
+                left, right = title.split(sep, 1)
+                if left.strip() and right.strip():
+                    return left.strip(), right.strip()
+    return title, None
+
+
 class ResumeJSONSchema(BaseModel):
-    """Strict nested placement JSON export contract (excludes internal metadata)."""
+    """Complete, lossless structured JSON export contract (excludes internal telemetry metadata)."""
 
     profile: ProfileTargetSchema = Field(default_factory=ProfileTargetSchema)
     education: EducationTargetSchema = Field(default_factory=EducationTargetSchema)
     technical_skills: TechnicalSkillsTargetSchema = Field(default_factory=TechnicalSkillsTargetSchema)
     projects: List[ProjectTargetItem] = Field(default_factory=list)
-    experience: List[Dict[str, Any]] = Field(default_factory=list)
+    experience: List[ExperienceTargetItem] = Field(default_factory=list)
+    achievements: List[AchievementDetail] = Field(default_factory=list)
     certifications: List[CertificationTargetItem] = Field(default_factory=list)
 
     @classmethod
     def from_resume_output(cls, source: Union[ResumeOutput, Dict[str, Any]]) -> "ResumeJSONSchema":
-        """Converts an internal ResumeOutput model or MongoDB dict into the strict target JSON format."""
+        """Converts an internal ResumeOutput model or MongoDB dict into lossless structured JSON."""
         model = source if isinstance(source, ResumeOutput) else ResumeOutput.model_validate(
             {k: v for k, v in source.items() if k != "_id"}
         )
 
-        # 1. Profile -> {full_name, contact: {email, phone, location}, links: {github, linkedin, portfolio}}
+        # 1. Profile + Summary
         profile_out = ProfileTargetSchema(
             full_name=model.profile.full_name,
+            summary=model.profile.summary,
             contact=ContactDetailsSchema(
                 email=model.profile.email,
                 phone=model.profile.phone,
@@ -304,39 +442,83 @@ class ResumeJSONSchema(BaseModel):
             ),
         )
 
-        # 2. Education -> {degree: {...}, schooling: {class_10_percentage, class_12_percentage}}
+        # 2. Education -> preserves all entries + structured {degree, schooling} view
         degree_out = DegreeSchema()
         class_10: Optional[float] = None
         class_12: Optional[float] = None
+        class_10_school: Optional[str] = None
+        class_12_school: Optional[str] = None
+        class_10_year: Optional[int] = None
+        class_12_year: Optional[int] = None
+        edu_entries: List[EducationEntrySchema] = []
         primary_edu_selected = False
+
+        def _clean_inst_label(inst: Optional[str]) -> Optional[str]:
+            if not inst:
+                return None
+            cleaned = re.sub(
+                r"^(?:Class\s+(?:XII|X|12(?:th)?|10(?:th)?)\s*[\(]?[A-Z]*[\)]?\s*[-–—·|,:]*\s*)",
+                "",
+                inst.strip(),
+                flags=re.IGNORECASE,
+            )
+            cleaned = re.sub(r"^[·\-–—|,:\s]+", "", cleaned).strip()
+            return cleaned or inst.strip()
 
         for edu in model.education:
             deg_str = (edu.degree or "").strip()
-            inst_str = (edu.institution or "").strip()
+            inst_str = _clean_inst_label(edu.institution) or ""
             combined_edu = f"{deg_str} {inst_str}".strip()
+            raw_grade = edu.grade_or_gpa or ""
+            grade_val = edu.cgpa if edu.cgpa is not None else (
+                edu.percentage if edu.percentage is not None else _extract_float_score(raw_grade)
+            )
+            is_pct = "%" in raw_grade or (grade_val is not None and grade_val > 10.0)
+            s_yr = edu.start_year if edu.start_year is not None else _extract_year_int(edu.start_date)
+            e_yr = edu.end_year if edu.end_year is not None else _extract_year_int(edu.end_date)
+            cgpa_val = edu.cgpa if edu.cgpa is not None else (
+                grade_val if (grade_val is not None and not is_pct and grade_val <= 10.0) else None
+            )
+            pct_val = edu.percentage if edu.percentage is not None else (grade_val if is_pct else None)
+
+            clean_inst_out = _clean_inst_label(edu.institution)
+            edu_entries.append(
+                EducationEntrySchema(
+                    institution=clean_inst_out,
+                    degree=edu.degree,
+                    course=edu.course or edu.degree,
+                    specialization=edu.specialization or edu.field_of_study,
+                    start_year=s_yr,
+                    end_year=e_yr,
+                    graduation_year=e_yr,
+                    cgpa=cgpa_val,
+                    percentage=pct_val,
+                    backlogs=edu.backlogs,
+                )
+            )
 
             if _CLASS_10_RE.search(combined_edu):
                 if class_10 is None:
-                    class_10 = _extract_float_score(edu.grade_or_gpa)
+                    class_10 = pct_val if pct_val is not None else grade_val
+                    class_10_school = clean_inst_out
+                    class_10_year = e_yr
                 continue
             if _CLASS_12_RE.search(combined_edu):
                 if class_12 is None:
-                    class_12 = _extract_float_score(edu.grade_or_gpa)
+                    class_12 = pct_val if pct_val is not None else grade_val
+                    class_12_school = clean_inst_out
+                    class_12_year = e_yr
                 continue
 
             if not primary_edu_selected:
-                raw_grade = edu.grade_or_gpa or ""
-                grade_val = _extract_float_score(raw_grade)
-                # Treat out-of-10 values cleanly as CGPA (skip percentage-only scores unless <= 10)
-                cgpa_val = grade_val if (grade_val is not None and "%" not in raw_grade and grade_val <= 10.0) else None
                 degree_out = DegreeSchema(
-                    institution=edu.institution,
-                    Course=edu.degree,
-                    specialization=edu.field_of_study,
-                    start_year=_extract_year_int(edu.start_date),
-                    end_year=_extract_year_int(edu.end_date),
+                    institution=clean_inst_out,
+                    Course=edu.course or edu.degree,
+                    specialization=edu.specialization or edu.field_of_study,
+                    start_year=s_yr,
+                    end_year=e_yr,
                     cgpa=cgpa_val,
-                    backlogs=None,
+                    backlogs=edu.backlogs,
                 )
                 primary_edu_selected = True
 
@@ -345,48 +527,123 @@ class ResumeJSONSchema(BaseModel):
             schooling=SchoolingSchema(
                 class_10_percentage=class_10,
                 class_12_percentage=class_12,
+                class_10_school=class_10_school,
+                class_12_school=class_12_school,
+                class_10_year=class_10_year,
+                class_12_year=class_12_year,
             ),
+            entries=edu_entries,
         )
 
-        # 3. Technical Skills -> {"skills": [...]}
-        tech_out = TechnicalSkillsTargetSchema(skills=list(model.technical_skills.technologies or []))
+        # 3. Technical Skills -> categorized + original names preserved
+        from src.normalization.data_normalizer import _normalize_skills_section
 
-        # 4. Projects -> [{"skills": [...]}]
-        projects_out = [
-            ProjectTargetItem(skills=list(proj.technologies or []))
-            for proj in (model.projects or [])
-        ]
+        raw_techs = list(model.technical_skills.technologies or [])
+        skills_norm, _, _ = _normalize_skills_section(raw_techs)
+        tech_out = TechnicalSkillsTargetSchema(
+            skills=skills_norm.get("technologies", raw_techs),
+            categories=skills_norm.get("categories", {}),
+        )
 
-        # 5. Experience -> sanitized public entries ([] when none)
-        exp_out = [
-            {
-                "company": exp.company,
-                "role": exp.role,
-                "experience_type": exp.experience_type,
-                "start_date": exp.start_date,
-                "end_date": exp.end_date,
-                "description": exp.description,
-                "technologies": list(exp.technologies or []),
-            }
-            for exp in (model.experience or [])
-        ]
+        # 4. Projects -> full rich fields preserved (never technologies-only)
+        projects_out: List[ProjectTargetItem] = []
+        for proj in model.projects or []:
+            raw_title = proj.name or proj.title
+            proj_name, proj_sub = _split_project_title_subtitle(raw_title, proj.subtitle)
+            projects_out.append(
+                ProjectTargetItem(
+                    name=proj_name,
+                    subtitle=proj_sub,
+                    role=proj.role,
+                    description=proj.description,
+                    problem_statement=proj.problem_statement,
+                    technologies=list(proj.technologies or []),
+                    features=list(proj.features or []),
+                    implementation_details=list(proj.implementation_details or []),
+                    contributions=list(proj.contributions or []),
+                    achievements=list(proj.achievements or []),
+                    url=proj.url or proj.link,
+                )
+            )
 
-        # 6. Certifications -> [{"skills": [...]}] using deterministic skills extractor
+        # 5. Experience -> organization, employment_type, responsibilities & achievements preserved
+        exp_out: List[ExperienceTargetItem] = []
+        for exp in model.experience or []:
+            resps = list(exp.responsibilities or [])
+            if not resps and exp.description:
+                resps = [ln.strip() for ln in exp.description.splitlines() if ln.strip()]
+            exp_out.append(
+                ExperienceTargetItem(
+                    company=exp.company,
+                    organization=exp.organization or exp.company,
+                    role=exp.role,
+                    employment_type=exp.employment_type or exp.experience_type,
+                    start_date=exp.start_date,
+                    end_date=exp.end_date,
+                    description=exp.description,
+                    responsibilities=resps,
+                    technologies=list(exp.technologies or []),
+                    achievements=list(exp.achievements or []),
+                )
+            )
+
+        # 6. Achievements -> structured AchievementDetail objects
+        ach_out: List[AchievementDetail] = []
+        if model.achievement_details:
+            ach_out = list(model.achievement_details)
+        elif model.achievements:
+            from src.normalization.data_normalizer import _parse_achievements
+
+            for item in _parse_achievements(model.achievements):
+                ach_out.append(
+                    AchievementDetail(
+                        title=item.get("title") or item.get("raw") or "",
+                        description=item.get("description") or item.get("details"),
+                        organization=item.get("organization"),
+                        position=item.get("position"),
+                        score=item.get("score"),
+                        year=item.get("year"),
+                        associated_project=item.get("associated_project"),
+                        category=item.get("category") or "general",
+                        raw=item.get("raw"),
+                    )
+                )
+
+        # 7. Certifications -> full CertificationTargetItem (name, issuer, dates, credential ID/URL & skills)
         certs_out: List[CertificationTargetItem] = []
-        if model.certifications:
-            from src.parsers.skills_parser import extract_skills_with_evidence
+        if model.certification_details:
+            for c in model.certification_details:
+                certs_out.append(
+                    CertificationTargetItem(
+                        name=c.name,
+                        issuing_organization=c.issuing_organization,
+                        issue_date=c.issue_date,
+                        year=c.year,
+                        expiration_date=c.expiration_date,
+                        credential_id=c.credential_id,
+                        credential_url=c.credential_url,
+                        skills=list(c.skills or []),
+                    )
+                )
+        elif model.certifications:
+            from src.normalization.data_normalizer import _parse_certification_entry
 
             for cert_text in model.certifications:
                 if not cert_text or not str(cert_text).strip():
                     continue
-                accepted_sk, _ = extract_skills_with_evidence(
-                    str(cert_text),
-                    source_section="certifications",
-                    raw_full_text=str(cert_text),
-                    enable_semantic=False,
-                )
+                parsed_c = _parse_certification_entry(str(cert_text))
+                yr_val = int(parsed_c["year"]) if parsed_c.get("year") and str(parsed_c["year"]).isdigit() else None
                 certs_out.append(
-                    CertificationTargetItem(skills=[s.canonical_name for s in accepted_sk])
+                    CertificationTargetItem(
+                        name=parsed_c.get("name") or str(cert_text).strip(),
+                        issuing_organization=parsed_c.get("issuing_organization") or parsed_c.get("issuer"),
+                        issue_date=parsed_c.get("issue_date"),
+                        year=yr_val,
+                        expiration_date=parsed_c.get("expiration_date"),
+                        credential_id=parsed_c.get("credential_id"),
+                        credential_url=parsed_c.get("credential_url"),
+                        skills=list(parsed_c.get("skills") or []),
+                    )
                 )
 
         return cls(
@@ -395,55 +652,38 @@ class ResumeJSONSchema(BaseModel):
             technical_skills=tech_out,
             projects=projects_out,
             experience=exp_out,
+            achievements=ach_out,
             certifications=certs_out,
         )
 
 
 def to_target_resume_json(source: Union[ResumeOutput, Dict[str, Any]]) -> Dict[str, Any]:
-    """Serialize a parsed ResumeOutput (or dict) into the strict target JSON dictionary."""
+    """Serialize a parsed ResumeOutput (or dict) into complete lossless target JSON."""
     return ResumeJSONSchema.from_resume_output(source).model_dump()
 
 
 # =========================================================================
 # SCHEMA CHANGELOG & REVIVAL REFERENCE (REVERSIBLE MIGRATION GUIDE)
 # =========================================================================
-# What changed in the strict target export schema (`ResumeJSONSchema`) vs `ResumeOutput`:
-#   1. Top-level metadata & achievements removed from JSON export:
-#        - Previously: ResumeOutput included `metadata` and `achievements`.
-#        - Now: `ResumeJSONSchema` omits `metadata` and `achievements` cleanly.
-#   2. Profile restructured into nested sub-objects:
-#        - Previously: flat `profile.{full_name, email, phone, location, linkedin_url, github_url, portfolio_url, summary}`
-#        - Now: `profile.full_name`,
-#               `profile.contact.{email, phone, location}`,
-#               `profile.links.{github, linkedin, portfolio}` (URL suffix `_url` dropped).
-#   3. Education restructured from flat list into `{degree, schooling}`:
-#        - Previously: `education: List[{institution, degree, field_of_study, start_date, end_date, grade_or_gpa, source_evidence}]`
-#        - Now: `education.degree.{institution, Course, specialization, start_year, end_year, cgpa, backlogs}`
-#               (exact key `Course`, integer years, numeric `cgpa`),
-#               `education.schooling.{class_10_percentage, class_12_percentage}`.
-#   4. Technical skills renamed & simplified:
-#        - Previously: `technical_skills.{technologies, skill_evidence, skill_details}`
-#        - Now: `technical_skills.{skills}` (plain list of skill names).
-#   5. Projects & Certifications simplified to skill arrays per item:
-#        - Previously: `projects: List[Project]`, `certifications: List[str]`
-#        - Now: `projects: List[{"skills": [...]}]`, `certifications: List[{"skills": [...]}]`.
-#   6. Internal `ResumeOutput` (Sections 1-3 above) was preserved unchanged so orchestrator,
-#      4-layer validator, CanonicalResume adapter, MongoDB persistence, and all tests keep working.
+# Lossless Schema Upgrade vs previous stripped ResumeJSONSchema / flat ResumeOutput:
+#   1. Profile retains `summary` alongside `full_name`, nested `contact`, and `links`.
+#   2. Education retains ALL entries in `education.entries` (with course, specialization,
+#      start_year, end_year, graduation_year, cgpa, percentage, backlogs) plus convenience
+#      `education.degree` and `education.schooling` (including school names & years).
+#   3. Technical skills preserve both `skills` and 8-category breakdown (`categories`).
+#   4. Projects retain `name`, `subtitle`, `role`, `description`, `problem_statement`,
+#      `technologies`, `features`, `implementation_details`, `contributions`, `achievements`, `url`
+#      (previously stripped down to `{"skills": [...]}`).
+#   5. Experience retains `company`, `organization`, `role`, `employment_type`, `start_date`,
+#      `end_date`, `description`, `responsibilities`, `technologies`, `achievements`.
+#   6. Achievements are retained as a dedicated structured list (`AchievementDetail`:
+#      title, description, organization, position, score, year, associated_project).
+#   7. Certifications retain `name`, `issuing_organization`, `issue_date`, `year`,
+#      `expiration_date`, `credential_id`, `credential_url`, and associated `skills`.
+#   8. Internal `ResumeOutput` keeps full backward compatibility with MongoDB v1/v2 records,
+#      4-layer validation, LegacyResumeAdapter, and all unit/integration tests.
 #
-# HOW TO REVIVE THE PREVIOUS FLAT UI JSON FORMAT IF NEEDED:
-#   Option A (UI only - instant revert):
-#     In `ui/streamlit_app.py`:
-#       - Replace `display_data = to_target_resume_json(data)` -> `display_data = _without_metadata(data)` (or `data`)
-#       - Replace `st.json(to_target_resume_json(r))` -> `st.json(_without_metadata(r))` (or `r`)
-#
-#   Option B (Full standalone flat schema snapshot - previous ResumeOutput reference):
-#     class LegacyFlatResumeOutput(BaseModel):
-#         profile: {full_name, email, phone, location, linkedin_url, github_url, portfolio_url, summary}
-#         education: List[{institution, degree, field_of_study, start_date, end_date, grade_or_gpa, source_evidence}]
-#         technical_skills: {technologies: List[str], skill_evidence: Dict[str, str], skill_details: List[Dict]}
-#         projects: List[{title, name, role, description, technologies, technology_evidence, low_confidence_technologies, link, source_evidence}]
-#         experience: List[{company, role, experience_type, start_date, end_date, description, technologies, ...}]
-#         certifications: List[str]
-#         achievements: List[str]
-#         metadata: Metadata
+# HOW TO REVIVE PREVIOUS FLAT UI JSON FORMAT IF NEEDED:
+#   In `ui/streamlit_app.py`, replace `to_target_resume_json(data)` with `_without_metadata(data)`
+#   or pass raw `ResumeOutput.model_dump()` directly.
 # =========================================================================

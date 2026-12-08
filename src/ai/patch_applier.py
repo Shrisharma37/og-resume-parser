@@ -28,10 +28,11 @@ from src.schemas import AISuggestionAuditEntry
 # to Profile, Education, Experience, Project, or Skill models.
 # =========================================================================
 def _apply_field_to_object(obj: Any, field_name: str, value: Any) -> bool:
-    """Safely assigns value to obj attribute if attribute exists."""
+    """Safely assigns value to obj attribute if attribute exists, guarding against None overwrites."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return False
     if hasattr(obj, field_name):
         # Handle HttpUrl conversion if needed
-        attr_type = type(getattr(obj, field_name))
         if field_name.endswith("_url") or field_name == "link":
             if isinstance(value, str):
                 v_str = value if value.startswith(("http://", "https://")) else f"https://{value}"

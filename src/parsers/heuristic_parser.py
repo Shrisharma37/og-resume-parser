@@ -536,14 +536,19 @@ def extract_experience_fallback(
     records = _parse_experience(text or "", section_hint=section_hint)
     parsed: List[Experience] = []
     for rec in records:
+        company_or_org = rec.organization or rec.company
         parsed.append(
             Experience(
                 company=rec.company,
+                organization=company_or_org,
                 role=rec.title,
                 experience_type=rec.experience_type or "full_time",
+                employment_type=rec.experience_type or "full_time",
                 start_date=rec.start_date,
                 end_date=rec.end_date,
                 description="\n".join(rec.highlights) if rec.highlights else None,
+                responsibilities=list(rec.responsibilities or rec.highlights or []),
+                achievements=list(rec.achievements or []),
                 technologies=rec.technologies or [],
             )
         )
@@ -562,13 +567,76 @@ def extract_projects_fallback(text: str) -> List[Project]:
             Project(
                 title=rec.name or rec.title,
                 name=rec.name or rec.title,
+                subtitle=rec.subtitle,
                 role=rec.role,
                 description=desc,
+                problem_statement=rec.problem_statement,
                 technologies=rec.technologies or [],
+                features=list(rec.features or []),
+                implementation_details=list(rec.implementation_details or []),
+                contributions=list(rec.contributions or []),
+                achievements=list(rec.achievements or []),
                 link=rec.link,
+                url=rec.link,
             )
         )
     return parsed
+
+
+_EMBEDDED_ACHIEVEMENT_RE = re.compile(
+    r"(?:\bgate\b[^.;\n]{0,60}(?:qualif|score|rank|20\d{2})|"
+    r"qualified\s+gate(?:\s*\d{4})?|"
+    r"\b(?:runner[\-\s]?up|1st|2nd|3rd|first|second|third)\s*(?:place|prize|position)?\b|"
+    r"\b(?:won|winner|finalist|gold\s+category)\b|"
+    r"\b\d{2,4}\+?\s*(?:dsa|leetcode|coding)\s*problems?\b|"
+    r"\b(?:scored?\s*\d{2,3}(?:\.\d+)?%|\d{2,3}(?:\.\d+)?%\s*score)\b|"
+    r"\ball\s+india\s+rank\b|\bair\s*\d+\b)",
+    re.IGNORECASE,
+)
+
+
+def extract_embedded_achievements(
+    sections: Dict[str, str],
+    projects: Optional[List[Project]] = None,
+    experience: Optional[List[Experience]] = None,
+    certifications: Optional[List[str]] = None,
+    existing_achievements: Optional[List[str]] = None,
+) -> List[str]:
+    """Extracts explicit achievement clauses embedded in summary, certs, experience, or projects without hallucination."""
+    results: List[str] = list(existing_achievements or [])
+    seen: set = {re.sub(r"\s+", " ", item.strip().lower()) for item in results if item and item.strip()}
+
+    def _consider(text: str) -> None:
+        if not text:
+            return
+        for chunk in re.split(r"(?:\r?\n|(?<=[.!?])\s+)", text):
+            clean = chunk.strip().strip("•·-* ")
+            if not clean or len(clean) < 6:
+                continue
+            if not _EMBEDDED_ACHIEVEMENT_RE.search(clean):
+                continue
+            key = re.sub(r"\s+", " ", clean.lower())
+            # Avoid duplicates or strict substrings of an already captured achievement
+            if key in seen or any(key in s or s in key for s in seen if len(s) > 10 and len(key) > 10):
+                continue
+            seen.add(key)
+            results.append(clean)
+
+    summary_joined = clean_summary_text(sections.get("summary", ""))
+    if summary_joined:
+        _consider(summary_joined)
+    _consider(sections.get("profile", ""))
+    for cert in certifications or []:
+        _consider(cert)
+    for exp in experience or []:
+        for ach in getattr(exp, "achievements", []) or []:
+            _consider(ach)
+        _consider(exp.description or "")
+    for proj in projects or []:
+        for ach in getattr(proj, "achievements", []) or []:
+            _consider(ach)
+
+    return results
 
 
 def parse_canonical_sections(sections: Dict[str, str], raw_text: str = "") -> Dict[str, Any]:

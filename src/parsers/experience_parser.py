@@ -92,12 +92,15 @@ class ExperienceCandidate:
 class WorkExperience(BaseModel):
     title: Optional[str] = None
     company: Optional[str] = None
+    organization: Optional[str] = None
     location: Optional[str] = None
     experience_type: str = "full_time"
     start_date: Optional[str] = None
     end_date: Optional[str] = None
     is_current: bool = False
     highlights: List[str] = Field(default_factory=list)
+    responsibilities: List[str] = Field(default_factory=list)
+    achievements: List[str] = Field(default_factory=list)
     technologies: List[str] = Field(default_factory=list)
     confidence: float = 0.0
     raw_lines: List[str] = Field(default_factory=list)
@@ -577,14 +580,27 @@ def parse_experience_candidates(
             })
             continue
 
+        clean_company = cand.company if (cand.company and cand.company.lower() not in _GENERIC_COMPANY_NAMES) else None
+        exp_achievements = [
+            h for h in cand.highlights
+            if re.search(
+                r"(?:\b(?:award|recognition|gold|runner[\-\s]?up|winner|top\s+\d+|shortlisted|percentile|rank(?:ed)?)\b|"
+                r"\b(?:reduced|improved|increased|boosted|saved|completed)\b[^.]*?\d+(?:\.\d+)?\s*(?:%|x|\+))",
+                h,
+                re.IGNORECASE,
+            )
+        ]
         work_rec = WorkExperience(
             title=cand.title,
-            company=cand.company if (cand.company and cand.company.lower() not in _GENERIC_COMPANY_NAMES) else None,
+            company=clean_company,
+            organization=clean_company,
             location=cand.location,
             start_date=cand.start_date,
             end_date=cand.end_date,
             is_current=cand.is_current,
             highlights=cand.highlights,
+            responsibilities=list(cand.highlights),
+            achievements=exp_achievements,
             technologies=cand.technologies,
             confidence=cand.confidence,
             raw_lines=cand.raw_lines,

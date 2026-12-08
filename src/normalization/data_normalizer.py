@@ -333,10 +333,42 @@ def _normalize_skills_section(raw_skills: List[str]) -> Tuple[Dict[str, Any], Li
     }, transforms, warnings
 
 
+_KNOWN_CERT_ISSUERS = (
+    "nasscom", "futureskills prime", "futureskills", "cisco", "servicenow", "nptel",
+    "coursera", "udemy", "aws", "amazon web services", "google", "microsoft",
+    "ibm", "meta", "oracle", "hackerrank", "iit", "stanford", "edx",
+)
+_CERT_DATE_RE = re.compile(
+    r"\b(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+(?:19|20)\d{2}|(?:19|20)\d{2})\b",
+    re.IGNORECASE,
+)
+_CREDENTIAL_ID_RE = re.compile(
+    r"(?:credential\s*id|cert(?:ificate)?\s*id|id)\s*[:#\-]\s*([A-Za-z0-9\-_]{4,})",
+    re.IGNORECASE,
+)
+_CERT_URL_RE = re.compile(r"https?://[^\s\)\]>]+", re.IGNORECASE)
+
+
 def _parse_certification_entry(raw_cert: str) -> Dict[str, Any]:
-    """Parses raw certification string into {raw, name, issuer, year}."""
+    """Parses raw certification string into structured {raw, name, issuer, issuing_organization, issue_date, year, expiration_date, credential_id, credential_url, skills}."""
     year_m = re.search(r"\b((?:19|20)\d{2})\b", raw_cert)
     year = year_m.group(1) if year_m else None
+
+    date_m = _CERT_DATE_RE.search(raw_cert)
+    issue_date = date_m.group(0).strip() if date_m else year
+
+    exp_m = re.search(
+        r"(?:exp(?:ires|iration)?|valid\s+(?:until|till|thru))\s*[:\-]?\s*([A-Za-z]*\.?\s*(?:19|20)\d{2})",
+        raw_cert,
+        re.IGNORECASE,
+    )
+    expiration_date = exp_m.group(1).strip() if exp_m else None
+
+    cred_m = _CREDENTIAL_ID_RE.search(raw_cert)
+    credential_id = cred_m.group(1).strip() if cred_m else None
+
+    url_m = _CERT_URL_RE.search(raw_cert)
+    credential_url = url_m.group(0).rstrip(".,;)") if url_m else None
 
     issuer: Optional[str] = None
     name = raw_cert
@@ -348,20 +380,50 @@ def _parse_certification_entry(raw_cert: str) -> Dict[str, Any]:
                 name = right.strip()
                 break
 
+    if not issuer:
+        by_m = re.search(r"\bby\s+([A-Z][A-Za-z0-9&\.\s]{2,40})(?:[,\(]|$)", raw_cert)
+        if by_m:
+            issuer = by_m.group(1).strip()
+        else:
+            low_raw = raw_cert.lower()
+            for known in _KNOWN_CERT_ISSUERS:
+                if known in low_raw:
+                    issuer = known.title() if known not in ("aws", "ibm", "iit", "nptel", "nasscom") else known.upper()
+                    break
+
     # Remove trailing '(2025)' or ', 2026)' suffix cleanly from normalized name
     clean_name = re.sub(r"\s*\(\s*(?:19|20)\d{2}\s*\)\s*$", "", name).strip()
     clean_name = re.sub(r",\s*(?:19|20)\d{2}\s*\)$", ")", clean_name).strip()
+
+    extracted_skill_map = extract_skills(raw_cert)
+    cert_skills: List[str] = []
+    seen_cs: Set[str] = set()
+    for bucket in extracted_skill_map.values():
+        for sk in bucket:
+            lk = sk.lower()
+            if lk not in seen_cs and lk not in _NON_TECHNOLOGY_PHRASES:
+                seen_cs.add(lk)
+                cert_skills.append(sk)
 
     return {
         "raw": raw_cert,
         "name": clean_name or raw_cert,
         "issuer": issuer,
+        "issuing_organization": issuer,
+        "issue_date": issue_date,
         "year": year,
+        "expiration_date": expiration_date,
+        "credential_id": credential_id,
+        "credential_url": credential_url,
+        "skills": cert_skills,
     }
 
 
-def _parse_achievements(raw_items: List[str]) -> List[Dict[str, Any]]:
-    """Groups raw achievement lines into structured {title, organization, category, details} records."""
+def _parse_achievements(
+    raw_items: List[str],
+    project_names: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
+    """Groups raw achievement lines into structured achievement records with position, score, year, and project links."""
     structured: List[Dict[str, Any]] = []
     for line in raw_items:
         clean = line.strip()
@@ -373,16 +435,62 @@ def _parse_achievements(raw_items: List[str]) -> List[Dict[str, Any]]:
             structured
             and not structured[-1]["details"]
             and (len(clean.split()) >= 7 or clean.endswith("."))
-            and not any(kw in clean.lower() for kw in ("qualified", "runner-up", "winner", "solved", "achieved"))
+            and not any(
+                kw in clean.lower()
+                for kw in (
+                    "qualified", "runner-up", "winner", "solved", "achieved",
+                    "gold category", "silver category", "finalist", "rank",
+                    "air ", "distinction", "certificat", "top ", "award",
+                )
+            )
+            and not re.search(r"\d{1,3}(?:\.\d+)?%\s*\)?$", clean)
         ):
             structured[-1]["details"] = clean
+            structured[-1]["description"] = clean
             structured[-1]["raw"] = f"{structured[-1]['raw']}\n{clean}"
+            score_m = re.search(r"\b(\d+(?:\.\d+)?%|\d+\+|rank\s*#?\d+)\b", clean, re.IGNORECASE)
+            if score_m and not structured[-1]["score"]:
+                structured[-1]["score"] = score_m.group(1)
             continue
 
         org: Optional[str] = None
         paren_org = re.search(r"\(([^)]+)\)", clean)
-        if paren_org and not re.fullmatch(r"\d{2,4}%?", paren_org.group(1).strip()):
-            org = paren_org.group(1).strip()
+        if paren_org:
+            cand_org = paren_org.group(1).strip()
+            if (
+                not re.fullmatch(r"\d{2,4}%?", cand_org)
+                and "%" not in cand_org
+                and "gold category" not in cand_org.lower()
+                and "silver category" not in cand_org.lower()
+            ):
+                org = cand_org
+
+        pos_m = re.search(
+            r"\b(Runner[\-\s]?Up|Winner|1st\s+Place|2nd\s+Place|3rd\s+Place|First\s+Prize|Finalist|"
+            r"Gold\s+Category|Silver\s+Category|All\s+India\s+Rank\s*\d+|AIR\s*\d+|Qualified)\b",
+            clean,
+            re.IGNORECASE,
+        )
+        position = pos_m.group(1).strip() if pos_m else None
+
+        score_m = re.search(
+            r"(\d{1,3}(?:\.\d+)?%|\d{2,4}\+(?:\s*problems?)?|score\s*[:\-]?\s*\d+(?:\.\d+)?|\d+\s*/\s*\d+)",
+            clean,
+            re.IGNORECASE,
+        )
+        score = score_m.group(1).strip() if score_m else None
+
+        yr_m = re.search(r"\b((?:19|20)\d{2})\b", clean)
+        year = int(yr_m.group(1)) if yr_m else None
+
+        assoc_proj: Optional[str] = None
+        if project_names:
+            low_clean = clean.lower()
+            for pname in project_names:
+                short_p = pname.split("—")[0].split("-")[0].strip()
+                if short_p and len(short_p) >= 3 and short_p.lower() in low_clean:
+                    assoc_proj = pname
+                    break
 
         low = clean.lower()
         if "gate" in low or "exam" in low or "rank" in low:
@@ -399,8 +507,13 @@ def _parse_achievements(raw_items: List[str]) -> List[Dict[str, Any]]:
         structured.append({
             "raw": clean,
             "title": clean,
+            "description": None,
             "organization": org,
             "category": cat,
+            "position": position,
+            "score": score,
+            "year": year,
+            "associated_project": assoc_proj,
             "details": None,
         })
 
@@ -493,12 +606,18 @@ def normalize_resume_data(
         normalized_education.append({
             "institution": edu.institution.strip() if edu.institution else None,
             "degree": std_deg,
+            "course": getattr(edu, "course", None) or std_deg,
             "original_degree": edu.degree,
             "specialization": std_spec,
             "original_specialization": edu.field_of_study,
             "start_date": edu.start_date,
             "end_date": end_val_info.get("normalized_iso") or edu.end_date,
             "original_end_date": edu.end_date,
+            "start_year": getattr(edu, "start_year", None),
+            "end_year": getattr(edu, "end_year", None),
+            "cgpa": getattr(edu, "cgpa", None),
+            "percentage": getattr(edu, "percentage", None),
+            "backlogs": getattr(edu, "backlogs", None),
             "is_expected": bool(end_val_info.get("is_expected") or (edu.end_date and "expected" in edu.end_date.lower())),
             "grade": grade_dict,
         })
@@ -530,10 +649,16 @@ def normalize_resume_data(
         normalized_projects.append({
             "title": proj.title or proj.name,
             "name": proj.name or proj.title,
+            "subtitle": getattr(proj, "subtitle", None),
             "description": desc,
+            "problem_statement": getattr(proj, "problem_statement", None),
             "technologies": techs,
+            "features": list(getattr(proj, "features", []) or []),
+            "implementation_details": list(getattr(proj, "implementation_details", []) or []),
+            "contributions": list(getattr(proj, "contributions", []) or []),
+            "achievements": list(getattr(proj, "achievements", []) or []),
             "technology_evidence": getattr(proj, "technology_evidence", {}) or {},
-            "url": proj.link,
+            "url": getattr(proj, "url", None) or proj.link,
             "role": proj.role,
         })
 
@@ -542,7 +667,9 @@ def normalize_resume_data(
     for exp in resume.experience:
         raw_type = (exp.experience_type or "full_time").lower()
         display_type = _EXPERIENCE_TYPE_DISPLAY.get(raw_type, "Full-time")
-        responsibilities = [ln.strip() for ln in (exp.description or "").splitlines() if ln.strip()]
+        responsibilities = list(getattr(exp, "responsibilities", []) or []) or [
+            ln.strip() for ln in (exp.description or "").splitlines() if ln.strip()
+        ]
 
         techs = []
         seen_et: Set[str] = set()
@@ -554,13 +681,17 @@ def normalize_resume_data(
 
         normalized_experience.append({
             "company": exp.company.strip() if exp.company else None,
+            "organization": (getattr(exp, "organization", None) or exp.company or "").strip() or None,
             "role": exp.role.strip() if exp.role else None,
             "experience_type": raw_type,
+            "employment_type": getattr(exp, "employment_type", None) or raw_type,
             "experience_type_label": display_type,
             "start_date": exp.start_date,
             "end_date": exp.end_date,
+            "description": exp.description,
             "responsibilities": responsibilities,
             "technologies": techs,
+            "achievements": list(getattr(exp, "achievements", []) or []),
         })
 
     # 6. Certifications & Achievements Normalization (clean separation & link removal)
@@ -578,7 +709,8 @@ def normalize_resume_data(
         seen_certs.add(clean_c.lower())
         normalized_certs.append(_parse_certification_entry(clean_c))
 
-    normalized_achievements = _parse_achievements(resume.achievements)
+    proj_names_for_link = [p.name or p.title for p in resume.projects if (p.name or p.title)]
+    normalized_achievements = _parse_achievements(resume.achievements, project_names=proj_names_for_link)
 
     normalized_resume = {
         "profile": normalized_profile,

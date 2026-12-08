@@ -30,6 +30,8 @@ from src.domain_models import (
 from src.parsers.skills_constants import SKILL_TAXONOMY
 from src.schemas import (
     CURRENT_SCHEMA_VERSION,
+    AchievementDetail,
+    CertificationDetail,
     EducationItem as LegacyEducationItem,
     Experience as LegacyExperience,
     Metadata as LegacyMetadata,
@@ -246,13 +248,20 @@ class LegacyResumeAdapter:
                 Education(
                     institution=edu.institution,
                     degree=edu.degree,
+                    course=edu.course,
                     degree_level=degree_level,
                     field_of_study=edu.field_of_study,
+                    specialization=edu.specialization,
                     start_date=edu.start_date,
                     end_date=edu.end_date,
+                    start_year=edu.start_year,
+                    end_year=edu.end_year,
                     is_current=is_current,
                     is_expected=is_expected,
                     grade=grade_obj,
+                    cgpa=edu.cgpa,
+                    percentage=edu.percentage,
+                    backlogs=edu.backlogs,
                     source_evidence=edu.source_evidence,
                 )
             )
@@ -373,12 +382,15 @@ class LegacyResumeAdapter:
             experience_list.append(
                 Experience(
                     company=exp.company,
+                    organization=exp.organization,
                     role=exp.role,
                     experience_type=exp_type,  # type: ignore[arg-type]
                     start_date=exp.start_date,
                     end_date=exp.end_date,
                     description=exp.description,
+                    responsibilities=list(exp.responsibilities or []),
                     technologies=list(exp.technologies or []),
+                    achievements=list(exp.achievements or []),
                     technology_evidence=dict(exp.technology_evidence or {}),
                     low_confidence_technologies=list(exp.low_confidence_technologies or []),
                     confidence=1.0 if (exp.company and exp.role) else 0.4,
@@ -386,7 +398,7 @@ class LegacyResumeAdapter:
                 )
             )
 
-        # 5. Projects Mapping (item-level technologies preserved)
+        # 5. Projects Mapping (item-level technologies, features & descriptions preserved)
         project_list: List[Project] = []
         for proj in legacy_model.projects:
             p_title = proj.title or proj.name
@@ -394,12 +406,18 @@ class LegacyResumeAdapter:
             project_list.append(
                 Project(
                     title=p_title,
+                    subtitle=proj.subtitle,
                     role=proj.role,
                     description=proj.description,
+                    problem_statement=proj.problem_statement,
                     technologies=list(proj.technologies or []),
+                    features=list(proj.features or []),
+                    implementation_details=list(proj.implementation_details or []),
+                    contributions=list(proj.contributions or []),
+                    achievements=list(proj.achievements or []),
                     technology_evidence=dict(proj.technology_evidence or {}),
                     low_confidence_technologies=list(proj.low_confidence_technologies or []),
-                    link=proj.link,  # type: ignore[arg-type]
+                    link=proj.link or proj.url,  # type: ignore[arg-type]
                     confidence=p_conf,
                     source_evidence=proj.source_evidence,
                 )
@@ -422,6 +440,8 @@ class LegacyResumeAdapter:
             experience=experience_list,
             certifications=list(legacy_model.certifications or []),
             achievements=list(legacy_model.achievements or []),
+            achievement_details=[a.model_dump() for a in (legacy_model.achievement_details or [])],
+            certification_details=[c.model_dump() for c in (legacy_model.certification_details or [])],
             metadata=meta_dict,
         )
 
@@ -449,10 +469,17 @@ class LegacyResumeAdapter:
                 LegacyEducationItem(
                     institution=edu.institution,
                     degree=edu.degree,
+                    course=edu.course,
                     field_of_study=edu.field_of_study,
+                    specialization=edu.specialization,
                     start_date=edu.start_date,
                     end_date=edu.end_date,
+                    start_year=edu.start_year,
+                    end_year=edu.end_year,
                     grade_or_gpa=grade_str,
+                    cgpa=edu.cgpa,
+                    percentage=edu.percentage,
+                    backlogs=edu.backlogs,
                     source_evidence=edu.source_evidence,
                 )
             )
@@ -513,31 +540,43 @@ class LegacyResumeAdapter:
             legacy_exp.append(
                 LegacyExperience(
                     company=exp.company,
+                    organization=exp.organization,
                     role=exp.role,
                     experience_type=exp.experience_type,
+                    employment_type=exp.experience_type,
                     start_date=exp.start_date,
                     end_date=exp.end_date,
                     description=exp.description,
+                    responsibilities=list(exp.responsibilities or []),
                     technologies=list(exp.technologies or []),
+                    achievements=list(exp.achievements or []),
                     technology_evidence=dict(exp.technology_evidence or {}),
                     low_confidence_technologies=list(exp.low_confidence_technologies or []),
                     source_evidence=exp.source_evidence,
                 )
             )
 
-        # 5. Projects Mapping
+        # 5. Projects Mapping (preserve full rich descriptions, features, subtitle & URL)
         legacy_proj: List[LegacyProject] = []
         for proj in canonical_resume.projects:
+            resolved_url = _url_to_str(proj.link)
             legacy_proj.append(
                 LegacyProject(
                     title=proj.title,
                     name=proj.title,
+                    subtitle=proj.subtitle,
                     role=proj.role,
                     description=proj.description,
+                    problem_statement=proj.problem_statement,
                     technologies=list(proj.technologies or []),
+                    features=list(proj.features or []),
+                    implementation_details=list(proj.implementation_details or []),
+                    contributions=list(proj.contributions or []),
+                    achievements=list(proj.achievements or []),
                     technology_evidence=dict(proj.technology_evidence or {}),
                     low_confidence_technologies=list(proj.low_confidence_technologies or []),
-                    link=_url_to_str(proj.link),
+                    link=resolved_url,
+                    url=resolved_url,
                     source_evidence=proj.source_evidence,
                 )
             )
@@ -589,5 +628,13 @@ class LegacyResumeAdapter:
             experience=legacy_exp,
             certifications=list(canonical_resume.certifications or []),
             achievements=list(canonical_resume.achievements or []),
+            achievement_details=[
+                AchievementDetail.model_validate(a)
+                for a in (canonical_resume.achievement_details or [])
+            ],
+            certification_details=[
+                CertificationDetail.model_validate(c)
+                for c in (canonical_resume.certification_details or [])
+            ],
             metadata=legacy_metadata,
         )

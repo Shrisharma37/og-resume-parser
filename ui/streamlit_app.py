@@ -253,8 +253,19 @@ with nav_tab1:
                 projects = data.get("projects", [])
                 if projects:
                     for proj in projects:
-                        with st.expander(f"**{proj.get('title')}** ({proj.get('role') or 'Developer'})"):
+                        p_name = proj.get("name") or proj.get("title") or "Project"
+                        p_sub = f" — {proj.get('subtitle')}" if proj.get("subtitle") and proj.get("subtitle") not in p_name else ""
+                        with st.expander(f"**{p_name}{p_sub}** ({proj.get('role') or 'Developer'})"):
                             st.write(proj.get("description") or "No description provided.")
+                            if proj.get("problem_statement"):
+                                st.write(f"**Problem:** {proj.get('problem_statement')}")
+                            if proj.get("features"):
+                                st.write(f"**Features:** {', '.join(proj.get('features'))}")
+                            if proj.get("achievements"):
+                                st.write(f"**Achievements:** {', '.join(proj.get('achievements'))}")
+                            if proj.get("url") or proj.get("link"):
+                                p_url = proj.get("url") or proj.get("link")
+                                st.markdown(f"**URL:** [{p_url}]({p_url})")
                             if proj.get("technologies"):
                                 st.caption(f"Tech: {', '.join(proj.get('technologies'))}")
                 else:
@@ -264,11 +275,42 @@ with nav_tab1:
                 experiences = data.get("experience", [])
                 if experiences:
                     for exp in experiences:
-                        with st.expander(f"**{exp.get('role')}** at {exp.get('company')}"):
-                            st.caption(f"Dates: {exp.get('start_date') or 'N/A'} - {exp.get('end_date') or 'N/A'} ({exp.get('experience_type')})")
+                        comp_label = exp.get("organization") or exp.get("company") or "Organization"
+                        with st.expander(f"**{exp.get('role') or 'Role'}** at {comp_label}"):
+                            st.caption(f"Dates: {exp.get('start_date') or 'N/A'} - {exp.get('end_date') or 'N/A'} ({exp.get('employment_type') or exp.get('experience_type')})")
                             st.write(exp.get("description") or "")
+                            if exp.get("achievements"):
+                                st.write(f"**Achievements:** {', '.join(exp.get('achievements'))}")
+                            if exp.get("technologies"):
+                                st.caption(f"Tech: {', '.join(exp.get('technologies'))}")
                 else:
                     st.caption("No experience records detected.")
+
+                st.markdown("#### 🏆 Achievements")
+                ach_details = data.get("achievement_details") or []
+                ach_raw = data.get("achievements") or []
+                if ach_details:
+                    for a in ach_details:
+                        st.markdown(f"- **{a.get('title')}**" + (f" ({a.get('score')})" if a.get("score") else ""))
+                elif ach_raw:
+                    for a in ach_raw:
+                        st.markdown(f"- {a}")
+                else:
+                    st.caption("No achievements detected.")
+
+                st.markdown("#### 📜 Certifications")
+                cert_details = data.get("certification_details") or []
+                cert_raw = data.get("certifications") or []
+                if cert_details:
+                    for c in cert_details:
+                        issuer = f" — {c.get('issuing_organization')}" if c.get("issuing_organization") else ""
+                        yr = f" ({c.get('year')})" if c.get("year") else ""
+                        st.markdown(f"- **{c.get('name')}**{issuer}{yr}")
+                elif cert_raw:
+                    for c in cert_raw:
+                        st.markdown(f"- {c}")
+                else:
+                    st.caption("No certifications detected.")
 
             with tab_json:
                 # Serialize into strict nested placement JSON format (without internal metadata).

@@ -2,6 +2,13 @@
 src/database.py
 MongoDB client and repository for storing parsed resume documents adhering to ResumeOutput schema.
 Provides dual read adapters (legacy ResumeOutput and rich CanonicalResume).
+
+Flow Role:
+    ui/streamlit_app.py or CLI -> MongoDBClient.upload_resume(ResumeOutput)
+      1. Runs 4-layer validate_resume() gate before writing
+      2. Upserts validated ResumeOutput document by metadata.file_hash into `resumes`
+      3. Optionally syncs master `candidates` profile via candidate_resolver
+      4. Read APIs return dicts, ResumeOutput (legacy), or CanonicalResume (via adapter).
 """
 
 from __future__ import annotations
@@ -26,6 +33,9 @@ from src.validation.resume_validator import validate_resume
 
 logger = logging.getLogger(__name__)
 
+# =========================================================================
+# SECTION 1: Connection Configuration & Resume Validation/Persistence
+# =========================================================================
 DEFAULT_DB_NAME = "resume_parser_db"
 DEFAULT_COLLECTION_NAME = "resumes"
 DEFAULT_CANDIDATES_COLLECTION_NAME = "candidates"
@@ -252,6 +262,9 @@ class MongoDBClient:
 
         return None
 
+    # =========================================================================
+    # SECTION 2: Resume Retrieval & Dual-Schema Read Adapters
+    # =========================================================================
     def get_resume(self, document_id: str) -> Optional[Dict[str, Any]]:
         """Fetch a single resume dictionary by its MongoDB ObjectId string."""
         try:

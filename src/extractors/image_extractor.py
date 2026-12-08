@@ -4,6 +4,12 @@ High-precision image-based resume text extraction using Tesseract OCR (pytessera
 and Pillow (PIL) preprocessing. Supports standalone image resumes (.png, .jpg, .jpeg,
 .webp, .tiff, .bmp) with automatic Tesseract path discovery, contrast optimization,
 and standard document extraction metadata.
+
+Flow Role:
+    Used in two places:
+      1. Direct image uploads via orchestrator.extract_document_data() -> extract_image_data()
+      2. Scanned PDF page fallback via pdf_extractor._extract_page_text_and_status()
+    Next -> Cleaned OCR text + confidence flows to text_normalizer.normalize_resume_text()
 """
 
 from __future__ import annotations
@@ -34,6 +40,9 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 # Standard binary lookup paths on Windows, Linux, and macOS
+# =========================================================================
+# SECTION 1: Tesseract Binary Discovery & Environment Readiness
+# =========================================================================
 _COMMON_TESSERACT_PATHS = [
     r"C:\Program Files\Tesseract-OCR\tesseract.exe",
     r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
@@ -104,6 +113,10 @@ def is_tesseract_available() -> bool:
         return False
 
 
+# =========================================================================
+# SECTION 2: Image Preprocessing (Grayscale, Upsampling, Contrast) & OCR
+# Next -> Output dict flows into text_normalizer.normalize_resume_text(doc_type="image").
+# =========================================================================
 def preprocess_image_for_ocr(image: Any) -> Any:
     """
     Applies image preprocessing to optimize OCR precision:

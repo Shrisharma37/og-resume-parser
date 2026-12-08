@@ -4,6 +4,12 @@ High-performance deterministic parser for technical projects.
 Supports wrapped description merging, role & demo/repo link extraction,
 rejection of generic placeholder titles ('Untitled Project', 'Projects', etc.),
 and per-project technology extraction without polluting global skills.
+
+Flow Role:
+    orchestrator.parse() [Step 3] -> parse_projects_candidates(proj_text)
+      -> 1. Group project headers, links, Tech Stack prefixes & wrapped bullets
+      -> 2. Enrich per-project technologies via _enrich_project_technologies()
+      -> 3. Emit (accepted Project items, unresolved_blocks for RepairPlanner)
 """
 
 from __future__ import annotations
@@ -22,6 +28,9 @@ from src.parsers.skills_parser import (
     extract_skills_with_evidence,
 )
 
+# =========================================================================
+# SECTION 1: Project Knowledge Base Rules, Generic Title Guards & Models
+# =========================================================================
 _KB = load_knowledge_base()
 _PROJ_KB = _KB.get("project_rules", {})
 _PROFILE_EXCLUDED_URLS = [
@@ -171,6 +180,11 @@ def _find_line_evidence(token: str, raw_lines: List[str], highlights: List[str],
     return fallback
 
 
+# =========================================================================
+# SECTION 2: Per-Project Evidence-Grounded Technology Enrichment
+# Runs extract_skills_with_evidence(source_section="projects") scoped strictly
+# to this project (never leaks into global technical_skills).
+# =========================================================================
 def _enrich_project_technologies(proj: Project) -> List[str]:
     """
     Extracts and validates project-scoped skills using extract_skills_with_evidence(source_section='projects').
@@ -418,6 +432,10 @@ def _is_project_bullet_continuation(
     return False
 
 
+# =========================================================================
+# SECTION 3: Project Block Segmentation & Public Parser Entrypoint
+# Next -> Returns (accepted_projects, unresolved_project_blocks) to orchestrator.
+# =========================================================================
 def parse_projects_candidates(
     raw_text: str,
 ) -> Tuple[List[Project], List[Dict[str, Any]]]:

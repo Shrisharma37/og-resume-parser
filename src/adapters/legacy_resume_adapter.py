@@ -2,6 +2,10 @@
 src/adapters/legacy_resume_adapter.py
 Bidirectional adapter translating between legacy ResumeOutput and CanonicalResume.
 Preserves existing data, separates local vs global skills, and standardizes grades.
+
+Flow Role:
+    - orchestrator.parse() & database.get_canonical_resume() -> LegacyResumeAdapter.to_canonical()
+    - patch_applier.apply_patches() -> LegacyResumeAdapter.to_legacy() -> ResumeOutput
 """
 
 from __future__ import annotations
@@ -35,6 +39,9 @@ from src.schemas import (
     TechnicalSkills as LegacyTechnicalSkills,
 )
 
+# =========================================================================
+# SECTION 1: Grade, Degree Level & Skill Categorization Helpers
+# =========================================================================
 _VALID_SKILL_CATEGORIES: Set[str] = {
     "languages",
     "frameworks_libraries",
@@ -176,6 +183,9 @@ def _url_to_str(url_obj: Any) -> Optional[str]:
     return s
 
 
+# =========================================================================
+# SECTION 2: Adapter Interface (Legacy ResumeOutput <-> CanonicalResume)
+# =========================================================================
 class LegacyResumeAdapter:
     """
     Transforms legacy ResumeOutput models and MongoDB documents into CanonicalResume
@@ -203,7 +213,7 @@ class LegacyResumeAdapter:
                 f"Expected LegacyResumeOutput or dict, got {type(legacy_resume).__name__}"
             )
 
-        # 1. Profile & Contact Mapping
+        # Step 1: Parse scalar profile + contact URLs/emails into typed Contact model
         contact = Contact(
             email=legacy_model.profile.email,
             phone_raw=legacy_model.profile.phone,
@@ -219,7 +229,7 @@ class LegacyResumeAdapter:
             summary=legacy_model.profile.summary,
         )
 
-        # 2. Education Mapping
+        # Step 2: Map education entries and enrich degree_level / structured Grade
         education_list: List[Education] = []
         for edu in legacy_model.education:
             grade_obj = _parse_grade(edu.grade_or_gpa, context=edu.degree or "")
@@ -247,7 +257,7 @@ class LegacyResumeAdapter:
                 )
             )
 
-        # 3. Skills Mapping (global technical skills + full skill_details preservation)
+        # Step 3: Map global technical skills while preserving exact skill_details metadata & spans
         skills_list: List[Skill] = []
         skill_ev_map = legacy_model.technical_skills.skill_evidence or {}
         raw_skill_details = list(legacy_model.technical_skills.skill_details or [])
@@ -395,7 +405,7 @@ class LegacyResumeAdapter:
                 )
             )
 
-        # 6. Metadata Mapping (enforce schema_version="2.0")
+        # Step 6: Copy metadata, attach schema_version='2.0', and track skill_details flag for lossless return
         meta_dict = legacy_model.metadata.model_dump()
         meta_dict["schema_version"] = CURRENT_SCHEMA_VERSION
         meta_dict["_has_skill_details"] = bool(raw_skill_details)

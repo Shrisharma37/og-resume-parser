@@ -3,6 +3,11 @@ src/ai/repair_validator.py
 Strict validation and authorization gate for every AI entity and field patch.
 Enforces exact target authorization, protected deterministic fields, strict
 evidence traceability to original text, placeholder rejection, and date checks.
+
+Flow Role:
+    OpenAIRepairClient.repair() -> RepairValidator.validate(response, request)
+      -> Splits proposed patches into (accepted_entity_patches, validation_errors)
+      -> Flows to patch_applier.apply_patches().
 """
 
 from __future__ import annotations
@@ -21,6 +26,9 @@ from src.validation.profile_validator import (
     validate_linkedin_url,
 )
 
+# =========================================================================
+# SECTION 1: Placeholders, Evidence Grounding & Domain Constraint Helpers
+# =========================================================================
 _PLACEHOLDER_VALUES: Set[str] = {
     "unknown company",
     "unknown",
@@ -219,6 +227,11 @@ def _validate_dates(start_date: Any, end_date: Any) -> Tuple[bool, Optional[str]
     return ok, err
 
 
+# =========================================================================
+# SECTION 2: Patch Authorization & Multi-Rule Gatekeeper
+# Enforces chronological dates, confidence >= 0.70, exact target ownership,
+# non-overwriting of high-confidence Python extractions, and project.role guards.
+# =========================================================================
 class RepairValidator:
     """
     Strict validation and authorization gate for RepairResponse against RepairRequest.

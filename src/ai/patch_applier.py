@@ -2,6 +2,11 @@
 src/ai/patch_applier.py
 Applies validated field patches to CanonicalResume, preserving local technologies,
 recording telemetry in metadata.ai_repairs, and setting metadata.ai_used.
+
+Flow Role:
+    RepairValidator.validate() -> apply_patches(canonical, resp, req, accepted, errors)
+      -> Mutates only authorized entities, logs accepted/rejected audit entries,
+         populates manual_review_fields -> LegacyResumeAdapter.to_legacy()
 """
 
 from __future__ import annotations
@@ -17,6 +22,11 @@ from src.domain_models import CanonicalResume, Education, Experience, Grade, Pro
 from src.schemas import AISuggestionAuditEntry
 
 
+# =========================================================================
+# SECTION 1: Field Assignment & Entity Update / Audit Entry Application
+# Loops through validated EntityPatch items and applies each FieldPatch safely
+# to Profile, Education, Experience, Project, or Skill models.
+# =========================================================================
 def _apply_field_to_object(obj: Any, field_name: str, value: Any) -> bool:
     """Safely assigns value to obj attribute if attribute exists."""
     if hasattr(obj, field_name):
@@ -270,6 +280,10 @@ def apply_patches(
                     ).model_dump()
                 )
 
+    # =========================================================================
+    # SECTION 2: Rejection Audit Logging & Telemetry Finalization
+    # Next -> CanonicalResume returns to orchestrator -> LegacyResumeAdapter.to_legacy().
+    # =========================================================================
     # Prepare rejected fields summary and audit entries
     rejected_fields_log: List[Dict[str, Any]] = []
     for err in validation_errors:

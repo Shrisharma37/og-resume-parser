@@ -3,6 +3,11 @@ src/parsers/date_parser.py
 Centralized date parsing and normalization for education, experience, and projects.
 Supports Month YYYY, dotted months, MM/YYYY, YYYY-MM, abbreviated 'YY ranges,
 seasons, 'Present' / 'Current' / 'Pursuing', and expected graduation context.
+
+Flow Role:
+    Called by education_parser, experience_parser, projects_parser, repair_validator,
+    resume_validator, and data_normalizer to standardize raw date spans into ISO
+    strings ('YYYY-MM' / 'YYYY') and validate chronological order.
 """
 
 from __future__ import annotations
@@ -14,6 +19,9 @@ from typing import Any, Dict, Optional, Tuple
 
 from src.parsers.knowledge_base import load_knowledge_base
 
+# =========================================================================
+# SECTION 1: Month/Season Tables & Regex Building Blocks
+# =========================================================================
 _KB = load_knowledge_base()
 _DATE_KB = _KB.get("date_rules", {})
 _SEASON_MONTH_ABBR = {

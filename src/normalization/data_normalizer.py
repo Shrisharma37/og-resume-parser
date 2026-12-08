@@ -2,6 +2,12 @@
 src/normalization/data_normalizer.py
 Structured data normalization layer transforming raw/parsed ResumeOutput into
 consistent, traceable Niyukti candidate data without inventing missing fields.
+
+Flow Role:
+    orchestrator.parse() [Step 6, after heuristic/AI extraction & validation]
+      -> normalize_resume_data(ResumeOutput, original_text)
+      -> Normalizes Profile, Education, Skills, Projects, Experience, Certs & Achievements
+      -> Returns (normalized_resume, normalization_report) inside metrics["structured_response"]
 """
 
 from __future__ import annotations
@@ -21,6 +27,10 @@ from src.validation.profile_validator import (
     validate_linkedin_url,
 )
 
+# =========================================================================
+# SECTION 1: Standardization Maps & Field-Level Normalization Helpers
+# (Names, Phones, Social URLs, Degrees, Skills, Certifications, Achievements)
+# =========================================================================
 _DEGREE_EXPANSIONS: Dict[str, str] = {
     "b.tech": "Bachelor of Technology",
     "btech": "Bachelor of Technology",
@@ -397,6 +407,10 @@ def _parse_achievements(raw_items: List[str]) -> List[Dict[str, Any]]:
     return structured
 
 
+# =========================================================================
+# SECTION 2: Full Resume Normalization Orchestrator
+# Next -> Returned dictionaries populate ResumeOutput.metadata & API structured_response.
+# =========================================================================
 def normalize_resume_data(
     resume: ResumeOutput,
     original_text: str = "",

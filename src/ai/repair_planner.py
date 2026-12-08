@@ -2,6 +2,12 @@
 src/ai/repair_planner.py
 Identifies low-confidence, missing, placeholder, or contradictory resume fields
 and constructs a bounded, audit-ready RepairRequest for targeted AI repair.
+
+Flow Role:
+    orchestrator.parse() [HYBRID_ACCURATE]
+      -> RepairPlanner.plan_repairs(canonical, raw_full, unresolved_blocks)
+      -> RepairRequest (bounded source_context + authorized target fields)
+      -> OpenAIRepairClient.repair()
 """
 
 from __future__ import annotations
@@ -12,6 +18,8 @@ from typing import Any, Dict, List, Literal, Optional, Set
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.domain_models import CanonicalResume
+from src.parsers.knowledge_base import load_knowledge_base
+from src.parsers.skills_constants import CANONICAL_SKILL_MAP, SKILL_TAXONOMY
 
 EntityType = Literal["profile", "education", "experience", "project", "skill"]
 RepairReason = Literal[
@@ -47,10 +55,136 @@ _PLACEHOLDER_PROJECTS = {
     "unknown title",
 }
 
-_LOCATION_SIGNAL_RE = re.compile(
-    r"\b(?:[A-Z][a-zA-Z\s]+,\s*[A-Z]{2}\b|[A-Z][a-zA-Z\s]+,\s*[A-Z][a-zA-Z\s]+|\b(?:remote|hybrid|india|usa|united states|uk|canada|germany|singapore|bangalore|bengaluru|mumbai|delhi|hyderabad|pune|san francisco|new york|seattle|austin|california|london)\b)",
+# =========================================================================
+# SECTION 1: Location & Explicit Project Role Detection Guards
+# Prevents technical skill lists ('PyTorch, Sc') or descriptive bullets from
+# triggering spurious repair targets.
+# =========================================================================
+_KB = load_knowledge_base()
+_LOC_KB = _KB.get("profile_rules", {}).get("location_patterns", {})
+_US_STATE_CODES: Set[str] = set(_LOC_KB.get("us_state_codes", []))
+_IN_STATE_OR_COUNTRY_CODES: Set[str] = {
+    "UK", "US", "AE", "MP", "MH", "KA", "TN", "TS", "TG", "AP", "UP", "GJ", "RJ",
+    "WB", "PB", "KL", "HR", "BR", "JH", "OD", "CG", "CH", "JK", "HP", "GA",
+    "TR", "MZ", "MN", "NL", "SK", "AR", "PY", "LA",
+}
+_VALID_REGION_CODES: Set[str] = _US_STATE_CODES | _IN_STATE_OR_COUNTRY_CODES
+_GLOBAL_PLACE_NAMES: Set[str] = {
+    p.lower() for p in _LOC_KB.get("global_place_indicators", [])
+    if p.lower() not in {"remote", "hybrid"}
+} | {
+    "usa", "uk", "uae", "us", "united states", "united kingdom",
+    "san francisco", "new york", "seattle", "austin", "california", "texas",
+    "madhya pradesh", "maharashtra", "karnataka", "tamil nadu", "telangana",
+    "uttar pradesh", "gujarat", "rajasthan", "west bengal", "punjab", "kerala",
+    "andhra pradesh",
+}
+_KNOWN_SKILL_TOKENS: Set[str] = (
+    {k.lower() for k in CANONICAL_SKILL_MAP}
+    | {v.lower() for v in CANONICAL_SKILL_MAP.values()}
+    | {s.lower() for bucket in SKILL_TAXONOMY.values() for s in bucket}
+    | {"sc", "dj", "fa", "tf", "np", "pd", "cv", "k8s", "ts", "js", "py", "ui", "ux"}
+)
+_SKILL_LINE_PREFIX_RE = re.compile(
+    r"^(?:skills?|technical\s+skills?|core\s+competencies|languages?|frameworks?|tools?|tech\s+stack|technologies|backend|frontend|databases?|cloud)\s*:?",
     re.IGNORECASE,
 )
+_LOCATION_PREFIX_RE = re.compile(
+    r"\b(?:location|based\s+in|located\s+in|address)\s*[:\-]\s*([A-Za-z][A-Za-z .,'\-]{1,60})",
+    re.IGNORECASE,
+)
+_CITY_CODE_SEGMENT_RE = re.compile(
+    r"^([A-Z][a-zA-Z.'-]+(?:\s+[A-Z][a-zA-Z.'-]+){0,2}),\s*([A-Z]{2})(?:\s*,\s*[A-Za-z ]+)?$"
+)
+_CITY_CODE_SEARCH_RE = re.compile(
+    r"\b([A-Z][a-zA-Z.'-]+(?:\s+[A-Z][a-zA-Z.'-]+){0,2}),\s*([A-Z]{2})\b"
+)
+_CITY_PLACE_SEGMENT_RE = re.compile(
+    r"^([A-Z][a-zA-Z.'-]+(?:\s+[A-Z][a-zA-Z.'-]+){0,2}),\s*([A-Za-z][A-Za-z .'-]{1,40})$"
+)
+_STANDALONE_WORK_MODE_SET: Set[str] = {"remote", "hybrid", "wfh", "work from home", "onsite", "on-site"}
+_AMBIGUOUS_SINGLE_WORD_PLACES: Set[str] = {"us", "uk", "la", "go"}
+
+
+def _is_skill_list_line(line: str) -> bool:
+    """Return True if a header line represents a technical skills list rather than contact/location text."""
+    stripped = line.strip()
+    if not stripped:
+        return False
+    if _SKILL_LINE_PREFIX_RE.match(stripped):
+        return True
+    comma_parts = [p.strip() for p in stripped.split(",") if p.strip()]
+    if len(comma_parts) >= 2:
+        # Clean leading category prefix before colon on the first item
+        first = re.sub(r"^[A-Za-z &/]+:\s*", "", comma_parts[0]).strip()
+        items = [first] + comma_parts[1:]
+        skill_hits = sum(1 for item in items if item.lower() in _KNOWN_SKILL_TOKENS)
+        if skill_hits >= 2 or (len(items) == 2 and skill_hits >= 1 and items[1].lower() not in _GLOBAL_PLACE_NAMES):
+            return True
+    return False
+
+
+def _has_location_signal(header_sample: str) -> bool:
+    """
+    Detect genuine location evidence in header text while rejecting skill lists,
+    programming abbreviations, URLs, and arbitrary isolated comma phrases.
+    """
+    if not header_sample or not header_sample.strip():
+        return False
+
+    for raw_line in header_sample.splitlines()[:15]:
+        line = raw_line.strip()
+        if not line or _is_skill_list_line(line):
+            continue
+
+        if _LOCATION_PREFIX_RE.search(line):
+            return True
+
+        # Strip URLs/emails before inspecting contact segments
+        sanitized_line = re.sub(r"https?://\S+|\S+@\S+|(?:linkedin|github)\.com/\S+", " ", line, flags=re.IGNORECASE)
+
+        for seg in re.split(r"[|•·]", sanitized_line):
+            seg_clean = seg.strip(" \t,;:-")
+            if not seg_clean:
+                continue
+            seg_low = seg_clean.lower()
+
+            if seg_low in _STANDALONE_WORK_MODE_SET:
+                return True
+
+            if seg_low in _GLOBAL_PLACE_NAMES and seg_low not in _AMBIGUOUS_SINGLE_WORD_PLACES:
+                return True
+
+            for m_code in _CITY_CODE_SEARCH_RE.finditer(seg_clean):
+                city_part, region_code = m_code.group(1).strip(), m_code.group(2).strip()
+                city_tokens = {w.lower() for w in city_part.split()}
+                if (
+                    region_code in _VALID_REGION_CODES
+                    and city_part.lower() not in _KNOWN_SKILL_TOKENS
+                    and not (city_tokens & {"python", "java", "pytorch", "tensorflow", "react", "docker", "fastapi", "django"})
+                ):
+                    return True
+
+            m_place = _CITY_PLACE_SEGMENT_RE.match(seg_clean)
+            if m_place:
+                city_part, place_part = m_place.group(1).strip(), m_place.group(2).strip()
+                place_low = place_part.lower()
+                if (
+                    (place_low in _GLOBAL_PLACE_NAMES or place_part in _VALID_REGION_CODES)
+                    and city_part.lower() not in _KNOWN_SKILL_TOKENS
+                ):
+                    return True
+
+            # Match known multi-letter global places appearing cleanly inside a multi-part contact segment
+            for place in _GLOBAL_PLACE_NAMES:
+                if len(place) <= 2 or place in _AMBIGUOUS_SINGLE_WORD_PLACES:
+                    continue
+                if re.search(r"\b" + re.escape(place) + r"\b", seg_low):
+                    # Ensure surrounding segment is not dominated by technical skill tokens
+                    if not _is_skill_list_line(seg_clean):
+                        return True
+
+    return False
 
 _TECH_STACK_SIGNAL_RE = re.compile(
     r"\b(?:technologies|tech\s+stack|tools|stack|environment|built\s+with|using)\b",
@@ -153,6 +287,11 @@ def _is_date_inverted(start_date: Optional[str], end_date: Optional[str]) -> boo
     return False
 
 
+# =========================================================================
+# SECTION 2: Bounded Context Assembly & Repair Request Planner
+# Evaluates Profile -> Education -> Experience -> Projects -> Skills, returning
+# None when deterministic extraction is already complete.
+# =========================================================================
 def _build_source_context(
     raw_text: str,
     relevant_snippets: List[str],
@@ -233,9 +372,9 @@ class RepairPlanner:
                 )
             )
 
-        # Rule 1b: Location missing while location signal exists in raw text
+        # Rule 1b: Location missing while genuine location signal exists in header text
         header_sample = "\n".join(raw_text.splitlines()[:15]) if raw_text else ""
-        if not contact.location and _LOCATION_SIGNAL_RE.search(header_sample):
+        if not contact.location and _has_location_signal(header_sample):
             context_snippets.append(header_sample)
             targets.append(
                 RepairTarget(

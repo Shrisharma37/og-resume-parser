@@ -3,6 +3,18 @@ src/orchestrator.py
 Optimized Orchestrator for Smart Resume Parser (Version 3.1)
 Supports Local Fast Mode (<100ms) and Selective Hybrid Accuracy Mode with
 quality-based AI fallback triggers, field-level merging, and telemetry.
+
+End-to-End Execution Flow:
+    1. extract_document_data()       -> Route .pdf / .docx / image / .txt to format extractor
+    2. normalize_resume_text()       -> Produce clean normalized text while preserving original_text
+    3. segment_resume_sections()     -> Split normalized text into canonical section buckets
+    4. Heuristic parsers             -> Extract Profile, Skills, Education, Experience, Projects deterministically
+    5. validate_resume() (Pre-AI)    -> Run 4-layer structural, field, semantic & provenance checks
+    6. [HYBRID_ACCURATE only]        -> Plan repairs (RepairPlanner) -> Call OpenAI (OpenAIRepairClient)
+                                        -> Gate patches (RepairValidator) -> Apply patches (apply_patches)
+                                        -> Re-run validate_resume() against untouched original_text
+    7. normalize_resume_data()       -> Build normalized_resume API payload & confidence/audit telemetry
+    8. Return (ResumeOutput, metrics)
 """
 
 from __future__ import annotations
@@ -137,6 +149,10 @@ class ResumeParserOrchestrator:
         Supports .pdf, .docx, and raw text / .txt documents.
         Explicitly rejects legacy binary .doc files.
         """
+        # =========================================================================
+        # SECTION 1: Input Resolution & Format-Specific Text Extraction
+        # Next -> Raw text flows into text normalization (Step 1b) and section mapping.
+        # =========================================================================
         ext = os.path.splitext(filename)[1].lower()
 
         if isinstance(file_path_or_bytes, bytes):
@@ -353,6 +369,8 @@ class ResumeParserOrchestrator:
         metrics["timings_ms"]["section_mapping"] = round((time.perf_counter() - t1) * 1000, 2)
 
         # Step 3: Deterministic Local Heuristic Extraction
+        # Splits workload into specialist extractors (profile, skills, education, exp, projects);
+        # outputs flow directly into preliminary ResumeOutput assembly (Step 4).
         t2 = time.perf_counter()
         profile_text = sections.get("profile", "")
         header_text = (
@@ -360,11 +378,13 @@ class ResumeParserOrchestrator:
             if len(profile_text.splitlines()) >= 5
             else "\n".join(norm_doc.normalized_text.splitlines()[:25])
         )
+        # 3a. Profile header + summary extraction
         profile = extract_profile(norm_doc.normalized_text, header_text)
         summary_cleaned = clean_summary_text(sections.get("summary", ""))
         if summary_cleaned and not profile.summary:
             profile.summary = summary_cleaned
 
+        # 3b. Global skills extraction with evidence spans grounded against original_text
         skills_text = sections.get("skills", "") or sections.get("technical_skills", "")
         skills_accepted, skills_low_conf = extract_skills_with_evidence(
             skills_text, source_section="skills", raw_full_text=norm_doc.original_text, enable_semantic=False
@@ -558,6 +578,9 @@ class ResumeParserOrchestrator:
         final_val = pre_val
 
         # Step 5: Selective AI Repair (Only in HYBRID_ACCURATE mode)
+        # Flow: Legacy ResumeOutput -> LegacyResumeAdapter.to_canonical() -> RepairPlanner
+        #       -> OpenAIRepairClient -> RepairValidator -> apply_patches() -> LegacyResumeAdapter.to_legacy()
+        # Next -> Post-repair validate_resume() & final structured normalization (Step 6).
         ai_called = False
         ai_used = False
         if active_mode == ProcessingMode.HYBRID_ACCURATE:
@@ -637,6 +660,8 @@ class ResumeParserOrchestrator:
             output.metadata.ai_used = ai_used
             metrics["timings_ms"]["ai_invocation"] = round((time.perf_counter() - t_ai) * 1000, 2)
 
+        # Step 6: Structured Data Normalization & API Response Contract Assembly
+        # Produces the canonical normalized_resume JSON view + explainable confidence & audit telemetry.
         norm_resume, norm_report = normalize_resume_data(
             output, original_text=norm_doc.original_text
         )

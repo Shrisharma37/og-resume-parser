@@ -3,6 +3,13 @@ src/normalization/text_normalizer.py
 Consistent text normalization pipeline between document extraction and section parsing.
 Preserves original extracted text untouched for evidence traceability alongside cleaned
 normalized text and structured section chunks.
+
+Flow Role:
+    orchestrator.parse() [Step 1b]
+      -> normalize_resume_text(raw_text, doc_type, page_texts, pages_metadata)
+      -> Branches into normalize_pdf_text() or normalize_docx_text()
+      -> Returns NormalizedDocument(original_text, normalized_text, pages)
+      -> normalized_text feeds segment_resume_sections(); original_text anchors evidence validation.
 """
 
 from __future__ import annotations
@@ -17,6 +24,9 @@ from pydantic import BaseModel, Field
 DocType = Literal["pdf", "docx", "image", "text"]
 
 # Explicit typography ligature table (avoids destructive NFKC rewrites on math/units)
+# =========================================================================
+# SECTION 1: Typography Lookup Tables & Regex Artifacts
+# =========================================================================
 _LIGATURE_MAP = {
     "\ufb00": "ff",
     "\ufb01": "fi",
@@ -84,6 +94,9 @@ class NormalizedDocument(BaseModel):
     stats: Dict[str, Any] = Field(default_factory=dict)
 
 
+# =========================================================================
+# SECTION 2: Unicode Cleanup, Whitespace Normalization & Line Unwrapping
+# =========================================================================
 def normalize_unicode(text: str) -> str:
     """
     Applies safe NFC Unicode normalization, ligature expansion, invisible-character removal,
@@ -196,6 +209,10 @@ def normalize_whitespace(text: str, unwrap_broken_lines: bool = True) -> str:
     return out.strip()
 
 
+# =========================================================================
+# SECTION 3: Multi-Page Edge Artifact Removal & Document Entrypoints
+# Next -> orchestrator feeds NormalizedDocument.normalized_text into segment_resume_sections().
+# =========================================================================
 def _detect_repeated_headers_footers(page_texts: List[str]) -> set[str]:
     """
     Detects lines appearing identically at the top or bottom edge across >= 2 pages,

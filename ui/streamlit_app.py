@@ -1,3 +1,14 @@
+"""
+ui/streamlit_app.py
+Streamlit Frontend UI for Niyukti Smart AI Resume Parser & MongoDB Uploader.
+
+End-User Flow:
+    1. Setup & Orchestrator Init -> Reads backend AI status (keys remain backend-only)
+    2. Tab 1 (Parse & Upload)    -> Uploads PDF/DOCX -> orchestrator.process_file()
+                                     -> Displays Structured View / Raw JSON -> Optional MongoDB upload
+    3. Tab 2 (MongoDB Browser)   -> Lists and inspects stored resume documents in MongoDB.
+"""
+
 import streamlit as st
 import json
 import os
@@ -14,6 +25,7 @@ load_dotenv(os.path.join(BASE_DIR, ".env"), override=False)
 from src.ai.openai_repair_client import sanitize_secret_text
 from src.orchestrator import ResumeParserOrchestrator
 from src.database import MongoDBClient, upload_resume_data
+from src.schemas import to_target_resume_json
 
 st.set_page_config(
     page_title="AI Resume Parser & MongoDB Uploader",
@@ -83,6 +95,15 @@ st.markdown(
 st.title("📄 Smart AI Resume Parser")
 st.caption("Upload any PDF or DOCX resume to extract structured data into standard JSON format.")
 
+def _without_metadata(doc: dict) -> dict:
+    """Return a shallow copy of parsed/stored resume JSON without internal metadata for UI display."""
+    return {k: v for k, v in doc.items() if k != "metadata"}
+
+
+# =========================================================================
+# SECTION 1: Backend Orchestrator & MongoDB Client Initialization
+# (OpenAI API keys remain strictly backend-managed; UI queries status booleans only.)
+# =========================================================================
 # Initialize backend orchestrator in session state (AI configuration is backend-managed only)
 if "orchestrator" not in st.session_state:
     st.session_state.orchestrator = ResumeParserOrchestrator()
@@ -102,6 +123,9 @@ try:
 except Exception:
     mongo_connected = False
 
+# =========================================================================
+# SECTION 2: Main Navigation Tabs (Parse & Upload vs. MongoDB Browser)
+# =========================================================================
 # Automatic upload is disabled by default
 auto_upload = False
 
@@ -247,8 +271,11 @@ with nav_tab1:
                     st.caption("No experience records detected.")
 
             with tab_json:
-                json_str = json.dumps(data, indent=2)
-                st.json(data)
+                # Serialize into strict nested placement JSON format (without internal metadata).
+                # To revive previous flat JSON output without metadata, use: display_data = _without_metadata(data)
+                display_data = to_target_resume_json(data)
+                json_str = json.dumps(display_data, indent=2)
+                st.json(display_data)
                 st.download_button(
                     label="📥 Download JSON Output",
                     data=json_str,
@@ -294,6 +321,6 @@ with nav_tab2:
                             st.write(f"**Total Experience Entries:** {len(r.get('experience', []))}")
 
                         st.markdown("##### Complete Document JSON")
-                        st.json(r)
+                        st.json(to_target_resume_json(r))
         except Exception as e:
             st.error(f"Error loading resumes from MongoDB: {e}")

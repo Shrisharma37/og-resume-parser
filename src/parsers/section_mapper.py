@@ -1,8 +1,14 @@
 """
 src/parsers/section_mapper.py
 Robust section boundary detection and text segmentation.
-Maps raw resume text into standardized canonical sections using the knowledge base lexicon
+Maps raw resume text into canonical sections using the knowledge base lexicon
 with parent-section sub-header protection.
+
+Flow Role:
+    text_normalizer.normalize_resume_text() -> split_into_sections(normalized_text)
+      -> Matches headers via exact lookup + _COMBINED_SECTION_PATTERNS
+      -> Preserves inner sub-headers ('Tech Stack:', 'Languages:') inside active section
+      -> Returns Dict[section_name, section_text] for Step 3 heuristic parsers.
 """
 
 from __future__ import annotations
@@ -12,6 +18,9 @@ from typing import Dict, List, Optional, Pattern, Set
 
 from src.parsers.knowledge_base import load_knowledge_base
 
+# =========================================================================
+# SECTION 1: Knowledge Base Headers & Compiled Alternation Lookup Tables
+# =========================================================================
 CONJUNCTION = r"(?:\s+(?:and|&)\s+|\s*[/&]\s*)"
 
 _KB = load_knowledge_base()
@@ -89,6 +98,7 @@ _BASE_CANONICAL_SECTIONS: Dict[str, List[str]] = {
 
 # Build combined compiled patterns anchored to full line match (^...$)
 COMPILED_SECTIONS: Dict[str, List[Pattern[str]]] = {}
+_COMBINED_SECTION_PATTERNS: Dict[str, Pattern[str]] = {}
 _EXACT_PHRASE_TO_SECTION: Dict[str, str] = {}
 _SUB_HEADERS_BY_PARENT: Dict[str, Set[str]] = {}
 
@@ -113,6 +123,10 @@ for sec_name in _SECTION_ORDER:
     COMPILED_SECTIONS[sec_name] = [
         re.compile(rf"^(?:{pat})$", re.IGNORECASE) for pat in patterns
     ]
+    _COMBINED_SECTION_PATTERNS[sec_name] = re.compile(
+        r"^(?:" + "|".join(f"(?:{pat})" for pat in patterns) + r")$",
+        re.IGNORECASE,
+    )
     for phrase in kb_entry.get("phrases", []):
         norm_p = re.sub(r"\s+", " ", phrase.strip().lower())
         if norm_p and norm_p not in _EXACT_PHRASE_TO_SECTION:
@@ -133,8 +147,13 @@ _PREFIX_STRIP_RE = re.compile(
     re.IGNORECASE,
 )
 _SUFFIX_STRIP_RE = re.compile(r"[:\-\|\~—–]+$")
+_EMBEDDED_LINKS_RE = re.compile(r"\s*embedded\s+links\s*:\s*", re.IGNORECASE)
 
 
+# =========================================================================
+# SECTION 2: Header Matching & Line-by-Line Section Segmentation
+# Next -> orchestrator.parse() routes each resulting section slice to its parser.
+# =========================================================================
 def _normalize_header_candidate(line: str) -> Optional[str]:
     clean = line.strip()
     if not clean or len(clean) > 55 or clean.endswith((".", ";")):
@@ -142,7 +161,7 @@ def _normalize_header_candidate(line: str) -> Optional[str]:
 
     normalized = _PREFIX_STRIP_RE.sub("", clean).strip()
     normalized = _SUFFIX_STRIP_RE.sub("", normalized).strip()
-    normalized = re.sub(r"\s+", " ", normalized)
+    normalized = " ".join(normalized.split())
     return normalized or None
 
 
@@ -163,18 +182,16 @@ def _match_section_header(line: str, current_section: Optional[str] = None) -> O
     if current_section and norm_lower in _SUB_HEADERS_BY_PARENT.get(current_section, ()):
         if norm_lower in COMPILED_SECTIONS and (line.strip().isupper() or not line.strip().endswith(":")):
             for section_name in _SECTION_ORDER:
-                for pat in COMPILED_SECTIONS.get(section_name, ()):
-                    if pat.fullmatch(normalized):
-                        return section_name
+                if _COMBINED_SECTION_PATTERNS[section_name].fullmatch(normalized):
+                    return section_name
         return None
 
     if norm_lower in _EXACT_PHRASE_TO_SECTION:
         return _EXACT_PHRASE_TO_SECTION[norm_lower]
 
     for section_name in _SECTION_ORDER:
-        for pat in COMPILED_SECTIONS.get(section_name, ()):
-            if pat.fullmatch(normalized):
-                return section_name
+        if _COMBINED_SECTION_PATTERNS[section_name].fullmatch(normalized):
+            return section_name
 
     return None
 
@@ -192,7 +209,7 @@ def split_into_sections(raw_text: str) -> Dict[str, str]:
     current_section = "profile"
 
     for line in lines:
-        if re.fullmatch(r"\s*embedded\s+links\s*:\s*", line, re.IGNORECASE):
+        if _EMBEDDED_LINKS_RE.fullmatch(line):
             current_section = "embedded_links"
             sections.setdefault(current_section, [])
             continue

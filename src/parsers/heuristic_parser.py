@@ -1,6 +1,12 @@
 """
 Consolidated heuristic parser routing canonical sections to domain extractors,
 plus knowledge-base-backed profile, name, location, summary, and social-URL extraction.
+
+Flow Role:
+    orchestrator.parse() [Step 3]
+      -> extract_profile() (name, phone, location, email, LinkedIn/GitHub/portfolio URLs)
+      -> clean_summary_text(), extract_education(), extract_list_items() (certs/achievements)
+    Outputs assemble into ResumeOutput before validation & optional AI repair.
 """
 
 from __future__ import annotations
@@ -22,6 +28,9 @@ from src.validation.profile_validator import (
     validate_linkedin_url,
 )
 
+# =========================================================================
+# SECTION 1: Profile Knowledge Base Rules, Phone & Identity Regexes
+# =========================================================================
 _KB = load_knowledge_base()
 _PROFILE_KB = _KB.get("profile_rules", {})
 _LOC_KB = _PROFILE_KB.get("location_patterns", {})
@@ -82,6 +91,9 @@ def _is_excluded_url(url: str) -> bool:
     return any(pat.search(url) for pat in _EXCLUDED_URL_RES)
 
 
+# =========================================================================
+# SECTION 2: Phone, Location & Social URL Deterministic Extractors
+# =========================================================================
 def _extract_phone(text: str) -> Optional[str]:
     """
     Extracts a valid telephone number while strictly rejecting date ranges
@@ -451,6 +463,10 @@ def _classify_urls(raw_text: str) -> Tuple[Optional[str], Optional[str], Optiona
     return linkedin_url, github_url, portfolio_url
 
 
+# =========================================================================
+# SECTION 3: Public Section & Profile Assembly Helpers
+# Next -> Orchestrator merges these with experience/project/skill extractors.
+# =========================================================================
 def clean_summary_text(summary_text: Optional[str]) -> Optional[str]:
     """Cleans a segmented summary/objective section into a concise bio string."""
     if not summary_text or not summary_text.strip():

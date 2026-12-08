@@ -4,6 +4,12 @@ High-performance deterministic parser for work experience sections.
 Supports anchor-based segmentation, bullet continuation merging, precedence-based
 experience_type classification, per-experience technology extraction, and deduplication.
 Eliminates 'Unknown Company' placeholder fallbacks in favor of auditable candidates.
+
+Flow Role:
+    orchestrator.parse() [Step 3] -> parse_experience_candidates(exp_text / vol_text)
+      -> 1. Segment roles, companies, date spans & bullet highlights
+      -> 2. Run extract_skills_with_evidence(source_section="experience") per block
+      -> 3. Split into (accepted WorkExperience items, unresolved_blocks for RepairPlanner)
 """
 
 from __future__ import annotations
@@ -21,6 +27,9 @@ from src.parsers.skills_parser import (
     extract_skills_with_evidence,
 )
 
+# =========================================================================
+# SECTION 1: Knowledge Base Role/Org Rules & Precedence Config
+# =========================================================================
 _KB = load_knowledge_base()
 _EXP_KB = _KB.get("experience_rules", {})
 
@@ -404,6 +413,10 @@ def _deduplicate_records(records: List[WorkExperience]) -> List[WorkExperience]:
     return unique
 
 
+# =========================================================================
+# SECTION 2: Anchor-Based Segmentation & Candidate Resolution Entrypoint
+# Next -> Returns (accepted_experiences, unresolved_blocks) to orchestrator Step 3/4.
+# =========================================================================
 def parse_experience_candidates(
     raw_text: str, section_hint: Optional[str] = None
 ) -> Tuple[List[WorkExperience], List[Dict[str, Any]]]:

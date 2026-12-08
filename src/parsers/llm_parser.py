@@ -1,3 +1,10 @@
+"""
+src/parsers/llm_parser.py
+Legacy/compatibility OpenAI parser used when explicit mock LLM instances are
+injected in tests or direct targeted/full LLM extraction is called.
+Standard production HYBRID_ACCURATE repair uses OpenAIRepairClient + RepairPlanner.
+"""
+
 import logging
 import os
 from pathlib import Path

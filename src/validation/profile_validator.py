@@ -8,6 +8,10 @@ Centralized formatting normalization and strict validation for candidate profile
 Extraction, normalization, and validation are kept strictly separated:
   - Invalid values are flagged with reasons and never silently guessed or replaced.
   - Format-valid social URLs confirm syntax/domain only, never live account existence.
+
+Flow Role:
+    Single shared validation authority imported by heuristic_parser (extraction guard),
+    repair_validator (AI patch check), data_normalizer, and resume_validator (Layer 2).
 """
 
 from __future__ import annotations
@@ -53,6 +57,9 @@ class ProfileValidationResult:
     is_missing: bool = False
 
 
+# =========================================================================
+# SECTION 1: Candidate Name Normalization & Unicode Validation
+# =========================================================================
 def normalize_whitespace_name(name: Optional[str]) -> Optional[str]:
     """Trims outer spaces, collapses repeated spaces, and applies Unicode NFC normalization."""
     if name is None:
@@ -174,6 +181,9 @@ def validate_full_name(name: Optional[str]) -> ProfileValidationResult:
     )
 
 
+# =========================================================================
+# SECTION 2: Social URL Preparation, LinkedIn & GitHub Path Validation
+# =========================================================================
 def _prepare_http_url(raw_url: str) -> tuple[Optional[str], Optional[str]]:
     """Checks basic URL safety/scheme and prepends https:// if scheme is omitted."""
     cleaned = raw_url.strip()

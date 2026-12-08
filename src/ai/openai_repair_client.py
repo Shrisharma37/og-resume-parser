@@ -3,6 +3,11 @@ src/ai/openai_repair_client.py
 Structured AI repair client invoking OpenAI (gpt-4o-mini by default) for selective entity patching.
 Applies retry with exponential backoff, strict JSON output, and safe failure handling
 without logging sensitive tokens or full resumes.
+
+Flow Role:
+    RepairPlanner -> OpenAIRepairClient.repair(RepairRequest)
+      -> Calls OpenAI Chat Completions (JSON mode, retries up to 2x)
+      -> Validates output via RepairResponse schema -> Flows to RepairValidator.validate()
 """
 
 from __future__ import annotations
@@ -21,6 +26,10 @@ from src.ai.repair_planner import RepairRequest
 
 logger = logging.getLogger(__name__)
 
+# =========================================================================
+# SECTION 1: Backend Environment Loading & Secret Redaction
+# Reads .env for dev without overriding Render/host env vars; masks keys in logs/errors.
+# =========================================================================
 # Load local .env for development without overriding host/Render environment variables
 load_dotenv(Path(__file__).resolve().parent.parent.parent / ".env", override=False)
 
@@ -59,6 +68,9 @@ except ImportError:
 DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 
 
+# =========================================================================
+# SECTION 2: Strict Structured Patch Response Contracts
+# =========================================================================
 class FieldPatch(BaseModel):
     field: str
     value: str = ""
@@ -91,6 +103,10 @@ class RepairResponse(BaseModel):
     latency_ms: float = 0.0
 
 
+# =========================================================================
+# SECTION 3: OpenAI Transport Client, Backoff Retries & Prompt Builder
+# Next -> RepairResponse passes into RepairValidator.validate().
+# =========================================================================
 class OpenAIRepairClient:
     """
     Executes selective field repair against OpenAI Chat Completions with structured JSON output and retries.

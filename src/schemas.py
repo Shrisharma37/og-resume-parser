@@ -1,8 +1,23 @@
+"""
+src/schemas.py
+External API, Streamlit UI, and MongoDB Persistence Contracts (Pydantic v2).
+
+Flow Role:
+    Produced by orchestrator deterministic/repaired pipelines, validated by
+    src/validation/resume_validator.py, normalized into API responses by
+    src/normalization/data_normalizer.py, and stored directly in MongoDB via
+    src/database.py. Adapted to/from internal CanonicalResume models by LegacyResumeAdapter.
+"""
+
 from datetime import datetime
-from typing import Any, Dict, List, Literal, Optional
+import re
+from typing import Any, Dict, List, Literal, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
 
 
+# -------------------------------------------------------------------------
+# 1. Core Candidate & Education Contracts
+# -------------------------------------------------------------------------
 class Profile(BaseModel):
     full_name: Optional[str] = None
     email: Optional[str] = None
@@ -22,6 +37,9 @@ class EducationItem(BaseModel):
     grade_or_gpa: Optional[str] = None
     source_evidence: Optional[str] = None
 
+# -------------------------------------------------------------------------
+# 2. Skills, Experience & Project Contracts (with list/object normalization)
+# -------------------------------------------------------------------------
 class TechnicalSkills(BaseModel):
     technologies: List[str] = Field(default_factory=list)
     skill_evidence: Dict[str, str] = Field(default_factory=dict)
@@ -112,6 +130,9 @@ class Experience(BaseModel):
             }
         return data
 
+# -------------------------------------------------------------------------
+# 3. AI Audit Trail, Execution Metadata & Top-Level Output Container
+# -------------------------------------------------------------------------
 class AISuggestionAuditEntry(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -171,3 +192,258 @@ class ResumeOutput(BaseModel):
     certifications: List[str] = Field(default_factory=list)
     achievements: List[str] = Field(default_factory=list)
     metadata: Metadata
+
+
+# -------------------------------------------------------------------------
+# 4. Target Placement Export JSON Schema & Converter (Strict Format)
+# Maps internal ResumeOutput -> UI / External JSON format without breaking
+# validation, orchestrator telemetry, or MongoDB persistence.
+# -------------------------------------------------------------------------
+class ContactDetailsSchema(BaseModel):
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    location: Optional[str] = None
+
+
+class LinksSchema(BaseModel):
+    github: Optional[str] = None
+    linkedin: Optional[str] = None
+    portfolio: Optional[str] = None
+
+
+class ProfileTargetSchema(BaseModel):
+    full_name: Optional[str] = None
+    contact: ContactDetailsSchema = Field(default_factory=ContactDetailsSchema)
+    links: LinksSchema = Field(default_factory=LinksSchema)
+
+
+class DegreeSchema(BaseModel):
+    institution: Optional[str] = None
+    Course: Optional[str] = None
+    specialization: Optional[str] = None
+    start_year: Optional[int] = None
+    end_year: Optional[int] = None
+    cgpa: Optional[float] = None
+    backlogs: Optional[int] = None
+
+
+class SchoolingSchema(BaseModel):
+    class_10_percentage: Optional[float] = None
+    class_12_percentage: Optional[float] = None
+
+
+class EducationTargetSchema(BaseModel):
+    degree: DegreeSchema = Field(default_factory=DegreeSchema)
+    schooling: SchoolingSchema = Field(default_factory=SchoolingSchema)
+
+
+class TechnicalSkillsTargetSchema(BaseModel):
+    skills: List[str] = Field(default_factory=list)
+
+
+class ProjectTargetItem(BaseModel):
+    skills: List[str] = Field(default_factory=list)
+
+
+class CertificationTargetItem(BaseModel):
+    skills: List[str] = Field(default_factory=list)
+
+
+_YEAR_INT_RE = re.compile(r"\b((?:19|20)\d{2})\b")
+_FLOAT_GRADE_RE = re.compile(r"(\d+(?:\.\d+)?)")
+_CLASS_10_RE = re.compile(r"\b(?:class\s*(?:x|10(?:th)?)|10th|ssc|matriculation)\b", re.IGNORECASE)
+_CLASS_12_RE = re.compile(
+    r"\b(?:class\s*(?:xii|12(?:th)?)|12th|hsc|10\s*\+\s*2|(?:higher|senior)\s+secondary|intermediate)\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_year_int(date_str: Optional[str]) -> Optional[int]:
+    if not date_str:
+        return None
+    m = _YEAR_INT_RE.search(str(date_str))
+    return int(m.group(1)) if m else None
+
+
+def _extract_float_score(grade_str: Optional[str]) -> Optional[float]:
+    if not grade_str:
+        return None
+    m = _FLOAT_GRADE_RE.search(str(grade_str))
+    return float(m.group(1)) if m else None
+
+
+class ResumeJSONSchema(BaseModel):
+    """Strict nested placement JSON export contract (excludes internal metadata)."""
+
+    profile: ProfileTargetSchema = Field(default_factory=ProfileTargetSchema)
+    education: EducationTargetSchema = Field(default_factory=EducationTargetSchema)
+    technical_skills: TechnicalSkillsTargetSchema = Field(default_factory=TechnicalSkillsTargetSchema)
+    projects: List[ProjectTargetItem] = Field(default_factory=list)
+    experience: List[Dict[str, Any]] = Field(default_factory=list)
+    certifications: List[CertificationTargetItem] = Field(default_factory=list)
+
+    @classmethod
+    def from_resume_output(cls, source: Union[ResumeOutput, Dict[str, Any]]) -> "ResumeJSONSchema":
+        """Converts an internal ResumeOutput model or MongoDB dict into the strict target JSON format."""
+        model = source if isinstance(source, ResumeOutput) else ResumeOutput.model_validate(
+            {k: v for k, v in source.items() if k != "_id"}
+        )
+
+        # 1. Profile -> {full_name, contact: {email, phone, location}, links: {github, linkedin, portfolio}}
+        profile_out = ProfileTargetSchema(
+            full_name=model.profile.full_name,
+            contact=ContactDetailsSchema(
+                email=model.profile.email,
+                phone=model.profile.phone,
+                location=model.profile.location,
+            ),
+            links=LinksSchema(
+                github=model.profile.github_url,
+                linkedin=model.profile.linkedin_url,
+                portfolio=model.profile.portfolio_url,
+            ),
+        )
+
+        # 2. Education -> {degree: {...}, schooling: {class_10_percentage, class_12_percentage}}
+        degree_out = DegreeSchema()
+        class_10: Optional[float] = None
+        class_12: Optional[float] = None
+        primary_edu_selected = False
+
+        for edu in model.education:
+            deg_str = (edu.degree or "").strip()
+            inst_str = (edu.institution or "").strip()
+            combined_edu = f"{deg_str} {inst_str}".strip()
+
+            if _CLASS_10_RE.search(combined_edu):
+                if class_10 is None:
+                    class_10 = _extract_float_score(edu.grade_or_gpa)
+                continue
+            if _CLASS_12_RE.search(combined_edu):
+                if class_12 is None:
+                    class_12 = _extract_float_score(edu.grade_or_gpa)
+                continue
+
+            if not primary_edu_selected:
+                raw_grade = edu.grade_or_gpa or ""
+                grade_val = _extract_float_score(raw_grade)
+                # Treat out-of-10 values cleanly as CGPA (skip percentage-only scores unless <= 10)
+                cgpa_val = grade_val if (grade_val is not None and "%" not in raw_grade and grade_val <= 10.0) else None
+                degree_out = DegreeSchema(
+                    institution=edu.institution,
+                    Course=edu.degree,
+                    specialization=edu.field_of_study,
+                    start_year=_extract_year_int(edu.start_date),
+                    end_year=_extract_year_int(edu.end_date),
+                    cgpa=cgpa_val,
+                    backlogs=None,
+                )
+                primary_edu_selected = True
+
+        education_out = EducationTargetSchema(
+            degree=degree_out,
+            schooling=SchoolingSchema(
+                class_10_percentage=class_10,
+                class_12_percentage=class_12,
+            ),
+        )
+
+        # 3. Technical Skills -> {"skills": [...]}
+        tech_out = TechnicalSkillsTargetSchema(skills=list(model.technical_skills.technologies or []))
+
+        # 4. Projects -> [{"skills": [...]}]
+        projects_out = [
+            ProjectTargetItem(skills=list(proj.technologies or []))
+            for proj in (model.projects or [])
+        ]
+
+        # 5. Experience -> sanitized public entries ([] when none)
+        exp_out = [
+            {
+                "company": exp.company,
+                "role": exp.role,
+                "experience_type": exp.experience_type,
+                "start_date": exp.start_date,
+                "end_date": exp.end_date,
+                "description": exp.description,
+                "technologies": list(exp.technologies or []),
+            }
+            for exp in (model.experience or [])
+        ]
+
+        # 6. Certifications -> [{"skills": [...]}] using deterministic skills extractor
+        certs_out: List[CertificationTargetItem] = []
+        if model.certifications:
+            from src.parsers.skills_parser import extract_skills_with_evidence
+
+            for cert_text in model.certifications:
+                if not cert_text or not str(cert_text).strip():
+                    continue
+                accepted_sk, _ = extract_skills_with_evidence(
+                    str(cert_text),
+                    source_section="certifications",
+                    raw_full_text=str(cert_text),
+                    enable_semantic=False,
+                )
+                certs_out.append(
+                    CertificationTargetItem(skills=[s.canonical_name for s in accepted_sk])
+                )
+
+        return cls(
+            profile=profile_out,
+            education=education_out,
+            technical_skills=tech_out,
+            projects=projects_out,
+            experience=exp_out,
+            certifications=certs_out,
+        )
+
+
+def to_target_resume_json(source: Union[ResumeOutput, Dict[str, Any]]) -> Dict[str, Any]:
+    """Serialize a parsed ResumeOutput (or dict) into the strict target JSON dictionary."""
+    return ResumeJSONSchema.from_resume_output(source).model_dump()
+
+
+# =========================================================================
+# SCHEMA CHANGELOG & REVIVAL REFERENCE (REVERSIBLE MIGRATION GUIDE)
+# =========================================================================
+# What changed in the strict target export schema (`ResumeJSONSchema`) vs `ResumeOutput`:
+#   1. Top-level metadata & achievements removed from JSON export:
+#        - Previously: ResumeOutput included `metadata` and `achievements`.
+#        - Now: `ResumeJSONSchema` omits `metadata` and `achievements` cleanly.
+#   2. Profile restructured into nested sub-objects:
+#        - Previously: flat `profile.{full_name, email, phone, location, linkedin_url, github_url, portfolio_url, summary}`
+#        - Now: `profile.full_name`,
+#               `profile.contact.{email, phone, location}`,
+#               `profile.links.{github, linkedin, portfolio}` (URL suffix `_url` dropped).
+#   3. Education restructured from flat list into `{degree, schooling}`:
+#        - Previously: `education: List[{institution, degree, field_of_study, start_date, end_date, grade_or_gpa, source_evidence}]`
+#        - Now: `education.degree.{institution, Course, specialization, start_year, end_year, cgpa, backlogs}`
+#               (exact key `Course`, integer years, numeric `cgpa`),
+#               `education.schooling.{class_10_percentage, class_12_percentage}`.
+#   4. Technical skills renamed & simplified:
+#        - Previously: `technical_skills.{technologies, skill_evidence, skill_details}`
+#        - Now: `technical_skills.{skills}` (plain list of skill names).
+#   5. Projects & Certifications simplified to skill arrays per item:
+#        - Previously: `projects: List[Project]`, `certifications: List[str]`
+#        - Now: `projects: List[{"skills": [...]}]`, `certifications: List[{"skills": [...]}]`.
+#   6. Internal `ResumeOutput` (Sections 1-3 above) was preserved unchanged so orchestrator,
+#      4-layer validator, CanonicalResume adapter, MongoDB persistence, and all tests keep working.
+#
+# HOW TO REVIVE THE PREVIOUS FLAT UI JSON FORMAT IF NEEDED:
+#   Option A (UI only - instant revert):
+#     In `ui/streamlit_app.py`:
+#       - Replace `display_data = to_target_resume_json(data)` -> `display_data = _without_metadata(data)` (or `data`)
+#       - Replace `st.json(to_target_resume_json(r))` -> `st.json(_without_metadata(r))` (or `r`)
+#
+#   Option B (Full standalone flat schema snapshot - previous ResumeOutput reference):
+#     class LegacyFlatResumeOutput(BaseModel):
+#         profile: {full_name, email, phone, location, linkedin_url, github_url, portfolio_url, summary}
+#         education: List[{institution, degree, field_of_study, start_date, end_date, grade_or_gpa, source_evidence}]
+#         technical_skills: {technologies: List[str], skill_evidence: Dict[str, str], skill_details: List[Dict]}
+#         projects: List[{title, name, role, description, technologies, technology_evidence, low_confidence_technologies, link, source_evidence}]
+#         experience: List[{company, role, experience_type, start_date, end_date, description, technologies, ...}]
+#         certifications: List[str]
+#         achievements: List[str]
+#         metadata: Metadata
+# =========================================================================

@@ -3,6 +3,12 @@ src/candidate_resolver.py
 Deterministic Candidate Identity Resolver and multi-resume aggregator.
 Resolves and merges multiple resume submissions for an individual candidate
 using stable contact signals (email, phone, LinkedIn).
+
+Flow Role:
+    database.MongoDBClient.upload_resume(sync_candidate=True)
+      -> Finds existing Candidate via normalized email / phone / LinkedIn
+      -> Updates via merge_resume_into_candidate() (or creates new Candidate)
+      -> Links resume_ids, file_hashes, skills, and deduplicated histories.
 """
 
 from __future__ import annotations
@@ -28,6 +34,9 @@ from src.schemas import ResumeOutput
 logger = logging.getLogger(__name__)
 
 
+# =========================================================================
+# SECTION 1: Contact Normalization & Identifier Extraction Helpers
+# =========================================================================
 def _normalize_email(email: Optional[str]) -> Optional[str]:
     """Clean and lower-case email."""
     if not email or not isinstance(email, str):
@@ -238,6 +247,9 @@ def build_candidate_from_resume(
     )
 
 
+# =========================================================================
+# SECTION 2: Candidate Matching & Multi-Resume Merge into Canonical History
+# =========================================================================
 def merge_resume_into_candidate(
     candidate: Union[Candidate, Dict[str, Any]],
     new_resume: Union[Dict[str, Any], ResumeOutput, CanonicalResume],

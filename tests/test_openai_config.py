@@ -185,3 +185,24 @@ def test_streamlit_frontend_has_no_openai_key_prompt_and_renders_without_key(mon
     assert not app.exception
     assert len(app.text_input) == 0
     assert any("Local Fast" in cap.value for cap in app.caption)
+
+
+def test_streamlit_json_display_strips_metadata_without_mutating_source():
+    """User-facing JSON preview/download omits internal metadata while keeping original dict intact."""
+    import ast
+
+    ui_source = Path("ui/streamlit_app.py").read_text(encoding="utf-8")
+    tree = ast.parse(ui_source)
+    fn_node = next(
+        n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_without_metadata"
+    )
+    ns = {}
+    exec(compile(ast.Module(body=[fn_node], type_ignores=[]), "<ui_helper>", "exec"), ns)
+
+    sample = {"profile": {"full_name": "Jane"}, "experience": [], "metadata": {"file_hash": "abc"}}
+    cleaned = ns["_without_metadata"](sample)
+    assert "metadata" not in cleaned
+    assert cleaned["profile"] == {"full_name": "Jane"}
+    assert "metadata" in sample  # Original session_state dict preserved for MongoDB upload
+    assert "st.json(to_target_resume_json(r))" in ui_source
+    assert "display_data = to_target_resume_json(data)" in ui_source

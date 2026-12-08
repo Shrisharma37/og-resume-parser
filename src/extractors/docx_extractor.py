@@ -2,6 +2,11 @@
 src/extractors/docx_extractor.py
 Optimized DOCX text and hyperlink extraction preserving document-body reading order.
 Traverses paragraphs and tables sequentially via OpenXML body elements.
+
+Flow Role:
+    orchestrator.extract_document_data() [.docx]
+      -> extract_docx_data() (header/footer -> OpenXML body paragraphs & tables -> rel hyperlinks)
+      -> Appends Embedded Links block -> Flows into text_normalizer.normalize_resume_text()
 """
 
 from __future__ import annotations
@@ -19,6 +24,9 @@ from docx.text.paragraph import Paragraph
 logger = logging.getLogger(__name__)
 
 
+# =========================================================================
+# SECTION 1: OpenXML Node Extractors (Paragraphs, Hyperlinks, Nested Tables)
+# =========================================================================
 def _extract_paragraph_text(paragraph: Paragraph) -> str:
     """
     Extracts full visible text from a paragraph including text nested inside <w:hyperlink>
@@ -93,6 +101,10 @@ def _extract_table_rows(tbl: Table, doc: docx.Document, hyperlinks: Set[str]) ->
     return rows_out
 
 
+# =========================================================================
+# SECTION 2: Sequential Document Traversal & Output Contract Assembly
+# Next -> Output dict flows to text_normalizer.normalize_resume_text(doc_type="docx").
+# =========================================================================
 def extract_docx_data(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     """
     Extracts text and hyperlinks from a DOCX file while strictly preserving

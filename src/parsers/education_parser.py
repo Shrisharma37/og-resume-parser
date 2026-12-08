@@ -2,6 +2,13 @@
 src/parsers/education_parser.py
 Robust deterministic education parser with block-first segmentation,
 multi-degree association, coursework capture, and typed candidate tracking.
+
+Flow Role:
+    orchestrator.parse() [Step 3] -> heuristic_parser.extract_education(sections["education"])
+      -> parse_education_section()
+         1. Detect degree, field of study, institution, dates & grade per line
+         2. Group lines into EducationBlock records & merge coursework
+         3. Emit List[EducationItem] -> Flows to orchestrator Step 4 validation
 """
 
 from __future__ import annotations
@@ -14,6 +21,9 @@ from src.parsers.date_parser import parse_date_details, parse_date_range
 from src.parsers.knowledge_base import load_knowledge_base
 from src.schemas import EducationItem
 
+# =========================================================================
+# SECTION 1: Knowledge Base Rules, Degree/Field Regexes & Block State Model
+# =========================================================================
 _KB = load_knowledge_base()
 _EDU_KB = _KB.get("education_rules", {})
 
@@ -248,6 +258,10 @@ def parse_education_blocks(education_text: str) -> List[EducationBlock]:
     blocks: List[EducationBlock] = []
     current_block: Optional[EducationBlock] = None
 
+    # =========================================================================
+    # SECTION 2: Block-First Segmentation Loop & EducationItem Emission
+    # Next -> Returned List[EducationItem] feeds orchestrator.parse() & validate_resume().
+    # =========================================================================
     for line in lines:
         if _is_table_header_line(line):
             continue

@@ -459,3 +459,58 @@ def test_empty_skill_details_remain_empty_after_round_trip():
     assert restored.technical_skills.skill_details == []
     assert restored.technical_skills.technologies == legacy_in.technical_skills.technologies
     assert restored.technical_skills.skill_evidence == legacy_in.technical_skills.skill_evidence
+
+
+# =========================================================================
+# TASK 1 (Phase 4): False-Positive Location Repair Planning Guard
+# =========================================================================
+
+
+@pytest.mark.parametrize(
+    "header_skills",
+    [
+        "PyTorch, Scikit-Learn",
+        "Python, Django, PostgreSQL",
+        "Python, Go, SQL\nFrameworks: FastAPI, Docker",
+        "Technical Skills\nPandas, NumPy, SQL, OpenCV\nDocker, Git, ChromaDB",
+        "Computer Vision, ML\nDeep Learning, DL",
+        "Algorithms, Data Structures",
+        "login, signup",
+    ],
+)
+def test_planner_rejects_skill_lists_and_isolated_comma_phrases_for_location(header_skills):
+    """Skill lists, tech abbreviations, and arbitrary comma phrases must NOT trigger profile.location repair."""
+    resume = CanonicalResume(
+        profile=Profile(
+            full_name="Ananya Nair",
+            contact=Contact(email="ananya.nair@example.org", location=None),
+            summary="Machine learning engineer experienced in NLP and document retrieval pipelines.",
+        ),
+    )
+    raw_text = f"Ananya Nair | ML & NLP Engineer\nananya.nair@example.org\n{header_skills}\n"
+    req = RepairPlanner.plan_repairs(resume, raw_text=raw_text, unresolved_blocks={})
+    assert req is None
+
+
+@pytest.mark.parametrize(
+    "valid_location_line",
+    [
+        "Aarav Sharma\naav@example.com | Bhopal, MP | +91 9000000001",
+        "Rohan Verma\nrohan@example.com | Austin, TX",
+        "Jane Doe\njane@example.com | London, UK",
+        "Location: Bengaluru, India",
+        "Kiran Kulkarni\nSeattle, WA",
+    ],
+)
+def test_planner_preserves_valid_explicit_location_signals(valid_location_line):
+    """Genuine location signals (Bhopal, MP; Austin, TX; London, UK; etc.) must still trigger missing location repair."""
+    resume = CanonicalResume(
+        profile=Profile(
+            full_name="Candidate Name",
+            contact=Contact(email="candidate@example.com", location=None),
+            summary="Senior backend engineer with 5 years of production Python systems experience.",
+        ),
+    )
+    req = RepairPlanner.plan_repairs(resume, raw_text=valid_location_line, unresolved_blocks={})
+    assert req is not None
+    assert any(t.entity_type == "profile" and "location" in t.fields for t in req.targets)

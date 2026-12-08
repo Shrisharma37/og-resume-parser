@@ -2,6 +2,13 @@
 src/extractors/pdf_extractor.py
 High-performance PDF text and hyperlink extraction using PyMuPDF (fitz)
 with two-column layout-aware reconstruction and conditional fallback to pdfplumber.
+
+Flow Role:
+    orchestrator.extract_document_data() [.pdf]
+      -> extract_pdf_data()
+         1. _extract_with_pymupdf() -> per-page TextPage + 2-col sweep + dual-tier OCR fallback
+         2. _extract_with_pdfplumber_fallback() [only if PyMuPDF failed or < 50 chars]
+         3. Append Embedded Links block -> Flows into text_normalizer.normalize_resume_text()
 """
 
 from __future__ import annotations
@@ -9,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import math
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -24,8 +32,12 @@ except ImportError:
         PYMUPDF_AVAILABLE = False
 
 logger = logging.getLogger(__name__)
+_CID_RE = re.compile(r"\(cid:\d+\)")
 
 
+# =========================================================================
+# SECTION 1: Layout-Aware Reading Order & Two-Column Reconstruction
+# =========================================================================
 def _cluster_words_into_lines(words: List[Tuple[Any, ...]], y_tolerance: float = 3.0) -> List[str]:
     """Group word tuples (x0, y0, x1, y1, text, ...) into reading-order lines."""
     if not words:
@@ -53,33 +65,51 @@ def _cluster_words_into_lines(words: List[Tuple[Any, ...]], y_tolerance: float =
     return [" ".join(str(w[4]) for w in line_words).strip() for line_words in lines if line_words]
 
 
-def _extract_two_column_page_text(page: Any) -> Optional[str]:
+def _extract_two_column_page_text(
+    page: Any,
+    words: Optional[List[Tuple[Any, ...]]] = None,
+) -> Optional[str]:
     """
     Detect a clear vertical column gutter on a PDF page and reconstruct
     top banner + left column + right column in reading order.
+    Uses an O(W + B) difference-array sweep over vertical gutter buckets.
     Returns None if the page is single-column or ambiguous.
     """
     page_width = float(getattr(page.rect, "width", 0.0) or 0.0)
     if page_width < 250.0:
         return None
 
-    words = page.get_text("words")
+    if words is None:
+        words = page.get_text("words")
     if not words or len(words) < 30:
         return None
 
-    # Search for a vertical gutter between 30% and 65% of page width
+    # Search for a vertical gutter between 30% and 65% of page width in O(W + B)
     best_split_x: Optional[float] = None
     min_crossing = len(words)
     start_x = int(page_width * 0.30)
     end_x = int(page_width * 0.65)
 
-    for candidate_x in range(start_x, end_x, 8):
-        crossing = sum(1 for w in words if w[0] < candidate_x - 2 < w[2])
-        if crossing < min_crossing:
-            min_crossing = crossing
-            best_split_x = float(candidate_x)
-            if crossing == 0:
-                break
+    if end_x > start_x:
+        num_buckets = ((end_x - start_x - 1) // 8) + 1
+        diff = [0] * (num_buckets + 1)
+        for w in words:
+            lo = float(w[0]) + 2.0
+            hi = float(w[2]) + 2.0
+            k_start = max(0, (int(math.floor(lo - start_x)) // 8) + 1)
+            k_end = min(num_buckets, int(math.ceil((hi - start_x) / 8.0)))
+            if k_start < k_end:
+                diff[k_start] += 1
+                diff[k_end] -= 1
+
+        crossing = 0
+        for k in range(num_buckets):
+            crossing += diff[k]
+            if crossing < min_crossing:
+                min_crossing = crossing
+                best_split_x = float(start_x + k * 8)
+                if crossing == 0:
+                    break
 
     if best_split_x is None:
         return None
@@ -119,31 +149,52 @@ def _extract_two_column_page_text(page: Any) -> Optional[str]:
     return "\n".join(line for line in chunks if line)
 
 
+# =========================================================================
+# SECTION 2: Per-Page Extraction & Scanned-PDF Dual-Tier OCR Fallback
+# =========================================================================
 def _extract_page_text_and_status(
     page: Any, page_num: int
 ) -> Tuple[str, bool, bool, str, Optional[float]]:
     """
     Extracts text for an individual PDF page with two-column layout awareness
     and selective OCR fallback when the page is scanned or low-density.
-    Tracks original scanned state separately from OCR attempt/success/failure so
-    successful OCR never erases scanned-source metadata.
+    Builds a single PyMuPDF TextPage per page to cut extraction CPU and memory.
     Returns: (extracted_text, was_scanned, ocr_applied, method, ocr_confidence)
     """
-    two_col_text = _extract_two_column_page_text(page)
-    page_text = two_col_text if two_col_text else page.get_text("text", sort=True).strip()
+    tp = None
+    words: Optional[List[Tuple[Any, ...]]] = None
+    try:
+        tp = page.get_textpage()
+        words = tp.extractWORDS()
+    except Exception:
+        tp = None
+        words = None
+
+    two_col_text = _extract_two_column_page_text(page, words=words)
+    if two_col_text:
+        page_text = two_col_text
+    elif tp is not None:
+        page_text = page.get_text("text", sort=True, textpage=tp).strip()
+    else:
+        page_text = page.get_text("text", sort=True).strip()
+
+    # Release TextPage reference promptly to minimize peak C memory across multi-page PDFs
+    tp = None
+
     if page_text:
-        page_text = re.sub(r"\(cid:\d+\)", "•", page_text)
+        page_text = _CID_RE.sub("•", page_text)
 
     # Detect whether the source page itself was scanned / low-density
-    images = []
-    try:
-        images = page.get_images()
-    except Exception:
-        pass
+    stripped_len = len(page_text.strip())
+    is_low_density = stripped_len < 50
+    has_images = False
+    if is_low_density:
+        try:
+            has_images = len(page.get_images()) > 0
+        except Exception:
+            has_images = False
 
-    is_low_density = len(page_text.strip()) < 50
-    has_images = len(images) > 0
-    was_scanned = (is_low_density and has_images) or (len(page_text.strip()) < 15)
+    was_scanned = (is_low_density and has_images) or (stripped_len < 15)
 
     ocr_applied = False
     method = "native"
@@ -153,10 +204,10 @@ def _extract_page_text_and_status(
         method = "failed"
         # 1. Attempt selective per-page OCR via PyMuPDF native Tesseract interface
         try:
-            tp = page.get_textpage_ocr(dpi=150, full=True)
-            ocr_text = page.get_text(textpage=tp).strip()
-            if ocr_text and len(ocr_text) > len(page_text.strip()):
-                page_text = re.sub(r"\(cid:\d+\)", "•", ocr_text)
+            ocr_tp = page.get_textpage_ocr(dpi=150, full=True)
+            ocr_text = page.get_text(textpage=ocr_tp).strip()
+            if ocr_text and len(ocr_text) > stripped_len:
+                page_text = _CID_RE.sub("•", ocr_text)
                 ocr_applied = True
                 method = "ocr_pymupdf"
         except Exception as ocr_err:
@@ -173,8 +224,8 @@ def _extract_page_text_and_status(
                     pix = page.get_pixmap(dpi=150)
                     img_bytes = pix.tobytes("png")
                     pytes_text, pytes_conf = extract_text_with_confidence(img_bytes, preprocess=True)
-                    if pytes_text and len(pytes_text.strip()) > len(page_text.strip()):
-                        page_text = re.sub(r"\(cid:\d+\)", "•", pytes_text)
+                    if pytes_text and len(pytes_text.strip()) > stripped_len:
+                        page_text = _CID_RE.sub("•", pytes_text)
                         ocr_applied = True
                         method = "ocr_tesseract"
                         ocr_confidence = pytes_conf
@@ -184,6 +235,10 @@ def _extract_page_text_and_status(
     return page_text, was_scanned, ocr_applied, method, ocr_confidence
 
 
+# =========================================================================
+# SECTION 3: Engine Backends (PyMuPDF Primary, pdfplumber Conditional) & Entrypoint
+# Next -> Output dict ('text', 'pages', 'scanned_pages', ...) flows to text_normalizer.
+# =========================================================================
 def _extract_with_pymupdf(file_bytes: bytes) -> Dict[str, Any]:
     """
     Extracts text using PyMuPDF's layout/column-aware reconstruction,

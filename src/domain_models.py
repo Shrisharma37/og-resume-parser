@@ -3,6 +3,11 @@ src/domain_models.py
 Internal canonical resume domain models (Pydantic v2).
 Richer internal representation for downstream intelligence and candidate search;
 separate from the existing MongoDB persistence schema.
+
+Flow Role:
+    LegacyResumeAdapter.to_canonical() converts ResumeOutput -> CanonicalResume
+    before AI repair (RepairPlanner / patch_applier) and candidate resolution
+    (src/candidate_resolver.py), then LegacyResumeAdapter.to_legacy() converts back.
 """
 
 from __future__ import annotations
@@ -11,6 +16,9 @@ from typing import Any, List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, HttpUrl, field_validator
 
 
+# =========================================================================
+# SECTION 1: Identity & Normalized Contact Value Objects
+# =========================================================================
 class Contact(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -51,6 +59,9 @@ class Profile(BaseModel):
     summary: str | None = None
 
 
+# =========================================================================
+# SECTION 2: Canonical Skills & Source Evidence Models
+# =========================================================================
 class SkillEvidence(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -96,6 +107,9 @@ class Skill(BaseModel):
     proficiency: SkillProficiency = "unknown"
 
 
+# =========================================================================
+# SECTION 3: Structured Education, Experience & Project Domain Models
+# =========================================================================
 GradeKind = Literal[
     "cgpa",
     "sgpa",
@@ -196,6 +210,10 @@ class Project(BaseModel):
         return v
 
 
+# =========================================================================
+# SECTION 4: Top-Level Canonical Aggregate & Multi-Resume Candidate Profile
+# Next -> Consumed by RepairPlanner, apply_patches, CandidateResolver, and MongoDBClient.
+# =========================================================================
 class CanonicalResume(BaseModel):
     model_config = ConfigDict(extra="ignore")
 

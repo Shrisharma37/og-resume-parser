@@ -5,6 +5,14 @@ Four-layer resume validation engine designed for high-reliability placement pipe
   Layer 2: Field-level validation (contact formats, separate CGPA/SGPA/%, 10th/12th isolation, dates, skills).
   Layer 3: Semantic cross-field validation (chronology, swapped grades, tech leakage, institution-as-name).
   Layer 4: Provenance validation (evidence tracing to original text, page lookup, method vs validation status).
+
+Flow Role:
+    Called twice inside orchestrator.parse() (Pre-AI + Post-AI) and before MongoDB
+    persistence inside database.MongoDBClient.upload_resume().
+    Execution order inside validate_resume():
+      validate_structural() -> validate_fields() -> validate_semantic()
+        -> build_and_validate_provenance() -> _build_field_states_and_confidence()
+        -> ValidationReport
 """
 
 from __future__ import annotations
@@ -96,6 +104,9 @@ class ValidationReport(BaseModel):
     latency_ms: float = 0.0
 
 
+# =========================================================================
+# LAYER 1: Structural Schema & Unexpected-Field Validation
+# =========================================================================
 def _collect_unexpected_fields(raw_dict: Dict[str, Any], model_cls: Any, prefix: str) -> List[ValidationIssue]:
     issues: List[ValidationIssue] = []
     allowed = set(model_cls.model_fields.keys())
@@ -229,6 +240,10 @@ def validate_structural(
     return legacy_model, canonical_model, issues
 
 
+# =========================================================================
+# LAYER 2: Domain & Format Field Validation (Contact, Education, Exp, Projects, Skills)
+# Next -> Field issues merge with structural issues before semantic checks (Layer 3).
+# =========================================================================
 def validate_fields(
     legacy: ResumeOutput,
     canonical: Optional[CanonicalResume] = None,
@@ -563,6 +578,10 @@ def validate_fields(
     return issues
 
 
+# =========================================================================
+# LAYER 3: Cross-Field Semantic Consistency Validation
+# Next -> All issues pass into Layer 4 provenance tracing & confidence breakdown.
+# =========================================================================
 def validate_semantic(
     legacy: ResumeOutput,
     canonical: Optional[CanonicalResume] = None,
@@ -762,18 +781,73 @@ def validate_semantic(
     return issues
 
 
+# =========================================================================
+# LAYER 4: Pre-Indexed Evidence Tracing & Per-Field Provenance Builder
+# =========================================================================
+_WS_RE = re.compile(r"\s+")
+_DASH_SEP_RE = re.compile(r"\s*[—–·\-]\s*")
+_URL_SCHEME_RE = re.compile(r"^https?://", re.IGNORECASE)
+_URL_WWW_RE = re.compile(r"^www\.", re.IGNORECASE)
+_YEAR_MONTH_RE = re.compile(r"\d{4}-\d{2}")
+
+
 def _norm_dashes_and_ws(text: str) -> str:
     """Normalizes horizontal separator dashes/middots and whitespace for provenance lookup."""
-    out = re.sub(r"\s*[—–·\-]\s*", " - ", text.lower())
-    return re.sub(r"\s+", " ", out).strip()
+    out = _DASH_SEP_RE.sub(" - ", text.lower())
+    return _WS_RE.sub(" ", out).strip()
+
+
+class _CorpusIndex:
+    """Precomputed lazy O(N) text & page lookup index shared across all provenance lookups for one resume."""
+
+    __slots__ = ("original_text", "orig_lower", "_norm_orig", "_dash_lines", "_pages_lower")
+
+    def __init__(self, original_text: str, pages: Optional[List[Dict[str, Any]]] = None) -> None:
+        self.original_text = original_text
+        self.orig_lower = original_text.lower() if original_text else ""
+        self._norm_orig: Optional[str] = None
+        self._dash_lines: Optional[List[Tuple[str, str]]] = None
+        self._pages_lower: Optional[List[Tuple[Optional[int], str]]] = (
+            [
+                (p.get("page_number"), (p.get("original_text") or p.get("text") or "").lower())
+                for p in pages
+            ]
+            if pages
+            else None
+        )
+
+    @property
+    def norm_orig(self) -> str:
+        if self._norm_orig is None:
+            self._norm_orig = _WS_RE.sub(" ", self.orig_lower)
+        return self._norm_orig
+
+    @property
+    def dash_lines(self) -> List[Tuple[str, str]]:
+        if self._dash_lines is None:
+            self._dash_lines = [
+                (clean, _norm_dashes_and_ws(clean))
+                for orig_line in self.original_text.splitlines()
+                if (clean := orig_line.strip())
+            ]
+        return self._dash_lines
+
+    def lookup_page(self, needle_low: str) -> Optional[int]:
+        if not self._pages_lower or not needle_low:
+            return None
+        for p_num, p_txt_low in self._pages_lower:
+            if needle_low in p_txt_low:
+                return p_num
+        return None
 
 
 def _find_evidence_in_text(
     value: Any,
     original_text: str,
     pages: Optional[List[Dict[str, Any]]] = None,
+    corpus_idx: Optional[_CorpusIndex] = None,
 ) -> Tuple[Optional[str], Literal["exact", "normalized", "contextual", "none"], Optional[int]]:
-    """Traces an extracted field value back to the original document text and page number."""
+    """Traces an extracted field value back to the original document text and page number in O(1) amortized corpus setup."""
     if value is None:
         return None, "none", None
     val_str = str(value).strip()
@@ -783,20 +857,12 @@ def _find_evidence_in_text(
     if not original_text:
         return None, "none", None
 
-    def _lookup_page(needle: str) -> Optional[int]:
-        if not pages or not needle:
-            return None
-        needle_low = needle.lower()
-        for p in pages:
-            p_txt = p.get("original_text") or p.get("text") or ""
-            if needle_low in p_txt.lower():
-                return p.get("page_number")
-        return None
-
-    page_num = _lookup_page(val_str)
+    c_idx = corpus_idx if corpus_idx is not None else _CorpusIndex(original_text, pages)
+    val_low = val_str.lower()
+    page_num = c_idx.lookup_page(val_low)
 
     # 1. Exact case-insensitive match in original text
-    idx = original_text.lower().find(val_str.lower())
+    idx = c_idx.orig_lower.find(val_low)
     if idx != -1:
         start = max(0, idx - 25)
         end = min(len(original_text), idx + len(val_str) + 25)
@@ -804,8 +870,8 @@ def _find_evidence_in_text(
         return snippet, "exact", page_num
 
     # 2. Whitespace/case-normalized match
-    norm_orig = re.sub(r"\s+", " ", original_text.lower())
-    norm_val = re.sub(r"\s+", " ", val_str.lower())
+    norm_orig = c_idx.norm_orig
+    norm_val = _WS_RE.sub(" ", val_low)
     idx_norm = norm_orig.find(norm_val)
     if idx_norm != -1:
         start = max(0, idx_norm - 25)
@@ -813,31 +879,29 @@ def _find_evidence_in_text(
         return norm_orig[start:end].strip(), "normalized", page_num
 
     # 2b. URL scheme-less equivalence (e.g. 'https://linkedin.com/in/x' -> 'linkedin.com/in/x' in original_text)
-    if re.match(r"^https?://", val_str, re.IGNORECASE):
-        bare_url = re.sub(r"^https?://", "", val_str, flags=re.IGNORECASE)
-        no_www = re.sub(r"^www\.", "", bare_url, flags=re.IGNORECASE)
+    if _URL_SCHEME_RE.match(val_str):
+        bare_url = _URL_SCHEME_RE.sub("", val_str)
+        no_www = _URL_WWW_RE.sub("", bare_url)
         for variant in (bare_url, no_www):
             if not variant:
                 continue
-            v_idx = original_text.lower().find(variant.lower())
+            var_low = variant.lower()
+            v_idx = c_idx.orig_lower.find(var_low)
             if v_idx != -1:
                 start = max(0, v_idx - 25)
                 end = min(len(original_text), v_idx + len(variant) + 25)
                 snippet = original_text[start:end].replace("\n", " ").strip()
-                return snippet, "normalized", page_num or _lookup_page(variant)
+                return snippet, "normalized", page_num or c_idx.lookup_page(var_low)
 
     # 2c. Dash/middot equivalence preserving original line text (e.g. 'Title — Sub' <-> 'Title · Sub')
     dash_val = _norm_dashes_and_ws(val_str)
     if dash_val and len(dash_val) >= 4:
-        for orig_line in original_text.splitlines():
-            orig_clean = orig_line.strip()
-            if not orig_clean:
-                continue
-            if dash_val in _norm_dashes_and_ws(orig_clean):
-                return orig_clean[:120], "normalized", page_num or _lookup_page(orig_clean)
+        for orig_clean, orig_dash in c_idx.dash_lines:
+            if dash_val in orig_dash:
+                return orig_clean[:120], "normalized", page_num or c_idx.lookup_page(orig_clean.lower())
 
     # 3. Date token numeric anchor check (e.g. '2024-02' matching 'Feb 2024')
-    if re.fullmatch(r"\d{4}-\d{2}", val_str):
+    if _YEAR_MONTH_RE.fullmatch(val_str):
         yr = val_str[:4]
         if yr in original_text:
             return yr, "contextual", page_num
@@ -885,6 +949,7 @@ def build_and_validate_provenance(
     confs = section_confidences or (legacy.metadata.confidence or {})
 
     records: List[FieldProvenance] = []
+    corpus_idx = _CorpusIndex(original_text, pages)
 
     def _add(
         path: str,
@@ -897,15 +962,11 @@ def build_and_validate_provenance(
             return
         if path in ai_repaired_map:
             ev_snip, ai_conf, manual_review_req = ai_repaired_map[path]
-            strength = "exact" if (ev_snip and original_text and ev_snip.lower() in original_text.lower()) else (
+            ev_snip_low = ev_snip.lower() if ev_snip else ""
+            strength = "exact" if (ev_snip_low and corpus_idx.orig_lower and ev_snip_low in corpus_idx.orig_lower) else (
                 "contextual" if ev_snip else "none"
             )
-            page_num = None
-            if pages and ev_snip:
-                for p in pages:
-                    if ev_snip.lower() in (p.get("original_text") or p.get("text") or "").lower():
-                        page_num = p.get("page_number")
-                        break
+            page_num = corpus_idx.lookup_page(ev_snip_low) if ev_snip_low else None
             # Never treat high AI confidence alone as proof without exact/normalized text grounding
             weak_grounding = strength not in ("exact", "normalized") or manual_review_req
             status: Literal["verified", "needs_review", "invalid", "unverified", "ai_repaired"] = (
@@ -928,17 +989,22 @@ def build_and_validate_provenance(
             )
             return
 
-        snip, strength, page_num = _find_evidence_in_text(val, original_text, pages)
+        snip, strength, page_num = _find_evidence_in_text(val, original_text, pages, corpus_idx=corpus_idx)
         if strength == "none" and explicit_evidence:
             ev_clean = str(explicit_evidence).strip()
-            if ev_clean and (not original_text or ev_clean.lower() in original_text.lower() or re.sub(r"\s+", " ", ev_clean.lower()) in re.sub(r"\s+", " ", original_text.lower())):
+            ev_clean_low = ev_clean.lower()
+            if ev_clean and (
+                not original_text
+                or ev_clean_low in corpus_idx.orig_lower
+                or _WS_RE.sub(" ", ev_clean_low) in corpus_idx.norm_orig
+            ):
                 snip = ev_clean[:120]
                 strength = "contextual"
             elif ev_clean and original_text:
                 # Match an individual line from entity source_evidence that exists verbatim in original_text
                 for ev_line in ev_clean.splitlines():
                     ln = ev_line.strip()
-                    if ln and len(ln) >= 4 and ln.lower() in original_text.lower():
+                    if ln and len(ln) >= 4 and ln.lower() in corpus_idx.orig_lower:
                         snip = ln[:120]
                         strength = "contextual"
                         break
@@ -1014,6 +1080,10 @@ def build_and_validate_provenance(
     return records
 
 
+# =========================================================================
+# LAYER 4B & TOP-LEVEL ORCHESTRATOR: 5-State Confidence & validate_resume()
+# Next -> Returned ValidationReport populates ResumeOutput.metadata & metrics.
+# =========================================================================
 def _build_field_states_and_confidence(
     legacy: ResumeOutput,
     canonical: Optional[CanonicalResume],

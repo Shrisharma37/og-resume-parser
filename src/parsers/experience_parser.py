@@ -33,7 +33,9 @@ from src.parsers.skills_parser import (
 _KB = load_knowledge_base()
 _EXP_KB = _KB.get("experience_rules", {})
 
-COMMON_ROLE_KEYWORDS: Set[str] = {k.lower() for k in _EXP_KB.get("role_keywords", [])}
+COMMON_ROLE_KEYWORDS: Set[str] = {k.lower() for k in _EXP_KB.get("role_keywords", [])} | {
+    "insider", "ambassador", "fellow", "evangelist", "advocate", "contributor", "mentor",
+}
 ORG_INDICATORS: Set[str] = {k.lower() for k in _EXP_KB.get("org_indicators", [])}
 _EXP_TYPE_RULES: Dict[str, List[str]] = _EXP_KB.get("experience_type_keywords", {})
 
@@ -150,11 +152,12 @@ def _split_compound_header(line: str) -> Tuple[Optional[str], Optional[str], Opt
             company = text
     elif len(parts) == 2:
         p0, p1 = parts[0], parts[1]
+        p1_is_org_loc = bool(re.search(r",\s*(?:India|USA|US|UK|Canada|Germany|Singapore|Remote)\b", p1, re.IGNORECASE))
         if split_on_comma and not _is_probable_role(p0) and not _is_probable_role(p1):
             # Organization name with comma (e.g., "Acmegrade × Mood Indigo, IIT Bombay")
             if len(line.split()) <= 7 and not line.endswith("."):
                 company = line.strip()
-        elif _is_probable_role(p0) and not _is_probable_role(p1):
+        elif (_is_probable_role(p0) or p1_is_org_loc) and not _is_probable_role(p1):
             role, company = p0, p1
         elif _is_probable_company(p0) or not _is_probable_role(p0):
             company, role = p0, p1
@@ -439,7 +442,9 @@ def parse_experience_candidates(
     i = 0
     while i < len(lines):
         line = lines[i]
-        date_range = extract_date_range(line)
+        is_bullet = bool(BULLET_RE.match(line))
+        clean_text = BULLET_RE.sub("", line).strip()
+        date_range = None if is_bullet else extract_date_range(line)
 
         if date_range:
             start_value = normalize_iso_date(date_range.get("start_date"))
@@ -470,6 +475,7 @@ def parse_experience_candidates(
 
             raw_match = date_range.get("raw_match", "")
             clean_anchor = re.sub(re.escape(raw_match), "", line, flags=re.IGNORECASE).strip() if raw_match else line
+            clean_anchor = re.sub(r"\(\s*\)|\[\s*\]", "", clean_anchor).strip()
             clean_anchor = _clean_token(clean_anchor)
             if clean_anchor:
                 r, c, loc = _split_compound_header(clean_anchor)
@@ -483,9 +489,6 @@ def parse_experience_candidates(
             last_was_bullet = False
             i += 1
             continue
-
-        is_bullet = bool(BULLET_RE.match(line))
-        clean_text = BULLET_RE.sub("", line).strip()
 
         # Explicit Tech Stack / Technologies Used line inside an experience block
         tech_line_match = _TECH_LINE_RE.match(clean_text)
@@ -510,12 +513,31 @@ def parse_experience_candidates(
             continue
 
         # Lookahead: Check if this line starts a new candidate entry
+        has_compound_delim = any(d in line for d in [" | ", " - ", " – ", " — ", " // ", " at "])
+        is_new_header_after_bullets = (
+            current_candidate is not None
+            and bool(current_candidate.highlights)
+            and not _is_bullet_continuation(line, last_was_bullet, bool(current_candidate.highlights))
+            and (
+                (has_compound_delim and len(line.split()) <= 12)
+                or (
+                    not line.endswith(".")
+                    and len(line.split()) <= 6
+                    and (_is_probable_role(line) or _is_probable_company(line) or line.istitle())
+                )
+            )
+        )
         if (
             current_candidate
-            and current_candidate.title
-            and (current_candidate.company or current_candidate.start_date or current_candidate.highlights)
-            and _is_probable_role(line)
-            and len(line.split()) <= 8
+            and (
+                (
+                    current_candidate.title
+                    and (current_candidate.company or current_candidate.start_date or current_candidate.highlights)
+                    and _is_probable_role(line)
+                    and len(line.split()) <= 8
+                )
+                or is_new_header_after_bullets
+            )
         ):
             raw_candidates.append(current_candidate)
             current_candidate = None

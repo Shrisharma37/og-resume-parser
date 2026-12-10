@@ -31,13 +31,15 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from dotenv import load_dotenv
 
 from src.adapters.legacy_resume_adapter import LegacyResumeAdapter
+from src.ai.openai_extractor import OpenAIExtractionResult, OpenAIResumeExtractor
 from src.ai.openai_repair_client import OpenAIRepairClient, normalize_api_key, sanitize_secret_text
 from src.ai.patch_applier import apply_patches
+from src.ai.reconciler import ReconciliationResult, ResumeReconciler
 from src.ai.repair_planner import RepairPlanner
 from src.ai.repair_validator import RepairValidator
 from src.extractors.docx_extractor import extract_docx_data
 from src.extractors.image_extractor import SUPPORTED_IMAGE_EXTENSIONS, extract_image_data
-from src.extractors.pdf_extractor import extract_pdf_data
+from src.extractors.pdf_extractor import extract_pdf_data, render_pdf_page_images
 from src.normalization.data_normalizer import (
     _parse_achievements,
     _parse_certification_entry,
@@ -63,11 +65,15 @@ from src.schemas import (
     AchievementDetail,
     CURRENT_SCHEMA_VERSION,
     CertificationDetail,
+    EducationItem,
     Experience,
     Metadata,
+    Profile,
     Project,
+    ResumeJSONSchema,
     ResumeOutput,
     TechnicalSkills,
+    to_target_resume_json,
 )
 from src.validation.resume_validator import validate_resume
 
@@ -83,6 +89,8 @@ _PLACEHOLDER_PROJECTS = {"", "untitled project", "untitled", "project", "key pro
 class ProcessingMode(str, Enum):
     LOCAL_FAST = "local_fast"
     HYBRID_ACCURATE = "hybrid_accurate"
+    OPENAI_INDEPENDENT = "openai_independent"
+    OPENAI_RECONCILED = "openai_reconciled"
 
 
 def _get_field(entry: Any, attr: str) -> Any:
@@ -120,6 +128,7 @@ class ResumeParserOrchestrator:
         gemini_api_key: Optional[str] = None,
         default_mode: ProcessingMode = ProcessingMode.LOCAL_FAST,
         repair_client: Optional[OpenAIRepairClient] = None,
+        openai_extractor: Optional[OpenAIResumeExtractor] = None,
     ) -> None:
         self.default_mode = default_mode
         self.openai_api_key = (
@@ -129,6 +138,8 @@ class ResumeParserOrchestrator:
         )
         self.llm_parser = ResumeLLMParser(api_key=self.openai_api_key)
         self.repair_client = repair_client or OpenAIRepairClient(api_key=self.openai_api_key)
+        self.openai_extractor = openai_extractor or OpenAIResumeExtractor(api_key=self.openai_api_key)
+        self.reconciler = ResumeReconciler()
 
     def __repr__(self) -> str:
         status = self.get_ai_config_status()
@@ -755,6 +766,76 @@ class ResumeParserOrchestrator:
             output.metadata.ai_used = ai_used
             metrics["timings_ms"]["ai_invocation"] = round((time.perf_counter() - t_ai) * 1000, 2)
 
+        if active_mode in (ProcessingMode.OPENAI_INDEPENDENT, ProcessingMode.OPENAI_RECONCILED):
+            t_ai = time.perf_counter()
+            if self.openai_extractor and self.openai_extractor.is_available():
+                metrics["ai_configured"] = True
+                metrics["effective_mode"] = active_mode.value
+                page_images: List[Dict[str, Any]] = []
+                if ext == ".pdf" and (extracted.get("is_scanned") or extracted.get("scanned_pages")):
+                    raw_bytes = (
+                        file_path_or_bytes
+                        if isinstance(file_path_or_bytes, bytes)
+                        else (Path(file_path_or_bytes).read_bytes() if isinstance(file_path_or_bytes, (str, Path)) and os.path.exists(file_path_or_bytes) else b"")
+                    )
+                    if raw_bytes:
+                        target_pages = extracted.get("scanned_pages") or None
+                        page_images = render_pdf_page_images(raw_bytes, page_numbers=target_pages)
+
+                ext_res: OpenAIExtractionResult = self.openai_extractor.extract_independent(
+                    raw_text=norm_doc.original_text,
+                    page_texts=extracted.get("page_texts"),
+                    hyperlinks=sorted(extracted.get("hyperlinks") or []),
+                    page_images=page_images or None,
+                )
+                ai_called = True
+                metrics["ai_invoked"] = True
+                metrics["openai_extraction_telemetry"] = ext_res.telemetry.model_dump()
+                if ext_res.success:
+                    ai_used = True
+                    if active_mode == ProcessingMode.OPENAI_INDEPENDENT:
+                        target_json = ext_res.target_json
+                    else:
+                        det_target = ResumeJSONSchema.from_resume_output(output)
+                        rec_res: ReconciliationResult = self.reconciler.reconcile(
+                            deterministic=det_target,
+                            openai_payload=ext_res.payload,
+                            original_text=norm_doc.original_text,
+                            page_texts=extracted.get("page_texts"),
+                            is_ocr=bool(extracted.get("ocr_applied", False)),
+                        )
+                        target_json = rec_res.reconciled_json
+                        metrics["reconciliation_report"] = rec_res.report.model_dump()
+                        if rec_res.report.human_verification_required:
+                            output.metadata.manual_review_fields = list(
+                                {
+                                    *(output.metadata.manual_review_fields or []),
+                                    *[
+                                        item["field_path"]
+                                        for item in rec_res.report.human_verification_required
+                                        if item.get("field_path")
+                                    ],
+                                }
+                            )
+
+                    output = self._apply_target_json_to_resume_output(output, target_json)
+                    final_val = validate_resume(
+                        output,
+                        original_text=norm_doc.original_text,
+                        pages=norm_doc.pages,
+                        section_confidences=output.metadata.confidence,
+                    )
+                else:
+                    metrics["ai_error"] = "; ".join(ext_res.telemetry.errors)
+            else:
+                metrics["ai_configured"] = False
+                metrics["effective_mode"] = ProcessingMode.LOCAL_FAST.value
+                metrics["ai_fallback_reason"] = "openai_api_key_not_configured"
+
+            output.metadata.ai_called_for_projects_or_experience = ai_called
+            output.metadata.ai_used = ai_used
+            metrics["timings_ms"]["ai_invocation"] = round((time.perf_counter() - t_ai) * 1000, 2)
+
         # Step 6: Structured Data Normalization & API Response Contract Assembly
         # Produces the canonical normalized_resume JSON view + explainable confidence & audit telemetry.
         norm_resume, norm_report = normalize_resume_data(
@@ -851,6 +932,122 @@ class ResumeParserOrchestrator:
         """
         _, metrics = self.parse(file_path_or_bytes, filename, mode=mode)
         return dict(metrics.get("structured_response", {}))
+
+    @staticmethod
+    def _apply_target_json_to_resume_output(
+        output: ResumeOutput, target: ResumeJSONSchema
+    ) -> ResumeOutput:
+        """Project a ResumeJSONSchema back onto ResumeOutput without losing Metadata."""
+        output.profile = Profile(
+            full_name=target.profile.full_name,
+            email=target.profile.contact.email,
+            phone=target.profile.contact.phone,
+            location=target.profile.contact.location,
+            linkedin_url=target.profile.links.linkedin,
+            github_url=target.profile.links.github,
+            portfolio_url=target.profile.links.portfolio,
+            summary=target.profile.summary,
+        )
+        output.education = [
+            EducationItem(
+                institution=e.institution,
+                degree=e.degree or e.course,
+                course=e.course,
+                field_of_study=e.specialization,
+                specialization=e.specialization,
+                start_year=e.start_year,
+                end_year=e.end_year,
+                start_date=str(e.start_year) if e.start_year is not None else None,
+                end_date=str(e.end_year) if e.end_year is not None else None,
+                cgpa=e.cgpa,
+                percentage=e.percentage,
+                backlogs=e.backlogs,
+            )
+            for e in target.education.entries
+        ]
+        output.technical_skills = TechnicalSkills(
+            technologies=list(target.technical_skills.skills),
+            skill_evidence=output.technical_skills.skill_evidence,
+            skill_details=output.technical_skills.skill_details,
+        )
+        output.projects = [
+            Project(
+                title=p.name,
+                name=p.name,
+                subtitle=p.subtitle,
+                role=p.role,
+                description=p.description,
+                problem_statement=p.problem_statement,
+                technologies=list(p.technologies),
+                features=list(p.features),
+                implementation_details=list(p.implementation_details),
+                contributions=list(p.contributions),
+                achievements=list(p.achievements),
+                link=p.url,
+                url=p.url,
+            )
+            for p in target.projects
+        ]
+        output.experience = [
+            Experience(
+                company=ex.company or ex.organization,
+                organization=ex.organization or ex.company,
+                role=ex.role,
+                experience_type=ex.employment_type or "full_time",
+                employment_type=ex.employment_type,
+                start_date=ex.start_date,
+                end_date=ex.end_date,
+                description=ex.description,
+                responsibilities=list(ex.responsibilities),
+                technologies=list(ex.technologies),
+                achievements=list(ex.achievements),
+            )
+            for ex in target.experience
+        ]
+        output.achievement_details = list(target.achievements)
+        output.achievements = [a.title for a in target.achievements if a.title]
+        output.certification_details = [
+            CertificationDetail(
+                name=c.name,
+                issuing_organization=c.issuing_organization,
+                issue_date=c.issue_date,
+                year=c.year,
+                expiration_date=c.expiration_date,
+                credential_id=c.credential_id,
+                credential_url=c.credential_url,
+                skills=list(c.skills),
+            )
+            for c in target.certifications
+        ]
+        output.certifications = [c.name for c in target.certifications if c.name]
+        return output
+
+    def run_four_mode_comparison(
+        self,
+        file_path_or_bytes: Union[str, Path, bytes],
+        filename: str,
+    ) -> Dict[str, Any]:
+        """
+        Execute all 4 modes on the same resume:
+          1. LOCAL_FAST
+          2. OPENAI_INDEPENDENT
+          3. HYBRID_ACCURATE
+          4. OPENAI_RECONCILED
+        Returns target JSON outputs and per-mode metrics.
+        """
+        results: Dict[str, Any] = {}
+        for mode in (
+            ProcessingMode.LOCAL_FAST,
+            ProcessingMode.OPENAI_INDEPENDENT,
+            ProcessingMode.HYBRID_ACCURATE,
+            ProcessingMode.OPENAI_RECONCILED,
+        ):
+            out, metrics = self.parse(file_path_or_bytes, filename, mode=mode)
+            results[mode.value] = {
+                "target_json": to_target_resume_json(out),
+                "metrics": metrics,
+            }
+        return results
 
     def process_file(
         self, file_bytes: bytes, filename: str, use_ai: bool = False

@@ -391,5 +391,36 @@ def extract_pdf_data(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     }
 
 
+def render_pdf_page_images(
+    file_bytes: bytes,
+    page_numbers: Optional[List[int]] = None,
+    dpi: int = 150,
+    max_pages: int = 5,
+) -> List[Dict[str, Any]]:
+    """
+    Render specified 0-based PDF pages (or all pages up to max_pages) as PNG bytes
+    for vision/OCR inspection on scanned or low-density PDFs.
+    """
+    if not PYMUPDF_AVAILABLE or fitz is None:
+        return []
+    images: List[Dict[str, Any]] = []
+    try:
+        with fitz.open(stream=file_bytes, filetype="pdf") as doc:
+            targets = (
+                [p for p in page_numbers if 0 <= p < len(doc)]
+                if page_numbers is not None
+                else list(range(len(doc)))
+            )
+            for p_idx in targets[:max_pages]:
+                pix = doc[p_idx].get_pixmap(dpi=dpi)
+                images.append({
+                    "page_number": p_idx + 1,
+                    "png_bytes": pix.tobytes("png"),
+                })
+    except Exception as exc:
+        logger.debug("Failed rendering PDF page images: %s", exc)
+    return images
+
+
 # Backwards compatibility alias
 extract_pdf = extract_pdf_data

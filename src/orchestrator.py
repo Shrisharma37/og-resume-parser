@@ -31,8 +31,12 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from dotenv import load_dotenv
 
 from src.adapters.legacy_resume_adapter import LegacyResumeAdapter
-from src.ai.openai_extractor import OpenAIExtractionResult, OpenAIResumeExtractor
-from src.ai.openai_repair_client import OpenAIRepairClient, normalize_api_key, sanitize_secret_text
+from src.ai.openai_repair_client import (
+    OpenAIRepairClient,
+    estimate_openai_cost_usd,
+    normalize_api_key,
+    sanitize_secret_text,
+)
 from src.ai.patch_applier import apply_patches
 from src.ai.reconciler import ReconciliationResult, ResumeReconciler
 from src.ai.repair_planner import RepairPlanner
@@ -49,6 +53,7 @@ from src.normalization.text_normalizer import DocType, normalize_resume_text
 from src.parsers.experience_parser import parse_experience_candidates
 from src.parsers.heuristic_parser import (
     clean_summary_text,
+    extract_certification_items,
     extract_education,
     extract_embedded_achievements,
     extract_experience_fallback,
@@ -60,7 +65,7 @@ from src.parsers.heuristic_parser import (
 from src.parsers.llm_parser import ResumeLLMParser
 from src.parsers.projects_parser import parse_projects_candidates
 from src.parsers.section_mapper import segment_resume_sections
-from src.parsers.skills_parser import extract_skills_with_evidence
+from src.parsers.skills_parser import aggregate_candidate_skills, extract_skills_with_evidence
 from src.schemas import (
     AchievementDetail,
     CURRENT_SCHEMA_VERSION,
@@ -84,6 +89,9 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
 
 _PLACEHOLDER_COMPANIES = {"", "unknown company", "unknown", "n/a", "not specified"}
 _PLACEHOLDER_PROJECTS = {"", "untitled project", "untitled", "project", "key projects"}
+PARSER_CACHE_VERSION = "3.2-evidence"
+_PARSED_RESULT_CACHE: Dict[Tuple[str, str, str, str], Tuple[ResumeOutput, Dict[str, Any]]] = {}
+_MAX_CACHE_ENTRIES = 64
 
 
 class ProcessingMode(str, Enum):
@@ -383,11 +391,26 @@ class ResumeParserOrchestrator:
             "timings_ms": {},
         }
 
-        # Step 1: Text extraction
+        # Step 1: Text extraction (with file_hash cache check when bytes are provided)
         t0 = time.perf_counter()
+        if isinstance(file_path_or_bytes, bytes):
+            pre_hash = hashlib.sha256(file_path_or_bytes).hexdigest()
+            cache_key = (pre_hash, active_mode.value, PARSER_CACHE_VERSION, CURRENT_SCHEMA_VERSION)
+            cached = _PARSED_RESULT_CACHE.get(cache_key)
+            if cached is not None:
+                cached_out, cached_metrics = cached
+                hit_metrics = dict(cached_metrics)
+                hit_metrics["cache_hit"] = True
+                hit_metrics["timings_ms"] = {
+                    **hit_metrics.get("timings_ms", {}),
+                    "total": round((time.perf_counter() - start_time) * 1000, 2),
+                }
+                return cached_out.model_copy(deep=True), hit_metrics
+
         extracted = self.extract_document_data(file_path_or_bytes, filename)
         raw_text = extracted.get("text", "")
         metrics["timings_ms"]["text_extraction"] = round((time.perf_counter() - t0) * 1000, 2)
+        metrics["cache_hit"] = False
 
         ext = os.path.splitext(filename)[1].lower()
         doc_type: DocType = (
@@ -461,7 +484,7 @@ class ResumeParserOrchestrator:
         education_text = sections.get("education", "")
         education = extract_education(education_text)
 
-        certifications = extract_list_items(sections.get("certifications", ""))
+        certifications = extract_certification_items(sections.get("certifications", ""))
         achievements = extract_list_items(sections.get("achievements", ""))
 
         exp_text = sections.get("experience", "")
@@ -549,6 +572,41 @@ class ResumeParserOrchestrator:
                     source_evidence="\n".join(pr.raw_lines) if pr.raw_lines else None,
                 )
             )
+
+        # Enrich global technical_skills by aggregating evidence-backed skills across
+        # technical_skills section, projects, experience, and certifications.
+        agg_accepted, agg_low_conf = aggregate_candidate_skills(
+            skills_text=skills_text,
+            projects=projects,
+            experience=experience,
+            certifications=certifications,
+            raw_full_text=norm_doc.original_text,
+        )
+        skills_accepted = agg_accepted
+        skills_low_conf = agg_low_conf
+        technical_skills = TechnicalSkills(
+            technologies=sorted({s.canonical_name for s in agg_accepted}),
+            skill_evidence={
+                s.canonical_name: s.evidence[0].text
+                for s in agg_accepted
+                if s.evidence and s.evidence[0].text
+            },
+            skill_details=[
+                {
+                    "canonical_name": s.canonical_name,
+                    "category": s.category,
+                    "confidence": s.confidence,
+                    "extraction_type": (
+                        "explicit"
+                        if any(e.extraction_type == "explicit" for e in s.evidence)
+                        else "inferred"
+                    ),
+                    "match_type": s.evidence[0].match_type if s.evidence else "explicit",
+                    "evidence": [e.model_dump() for e in s.evidence],
+                }
+                for s in agg_accepted
+            ],
+        )
 
         # Enrich achievements with explicit embedded achievements (GATE scores, DSA counts, etc.)
         achievements = extract_embedded_achievements(
@@ -750,6 +808,18 @@ class ResumeParserOrchestrator:
                         ai_called = True
                         ai_used = bool(output.metadata.ai_used)
                         metrics["ai_invoked"] = True
+                        t_in = getattr(repair_resp, "tokens_prompt", 0) or 0
+                        t_out = getattr(repair_resp, "tokens_completion", 0) or 0
+                        m_name = getattr(repair_resp, "model_name", "gpt-4o-mini")
+                        metrics["ai_telemetry"] = {
+                            "calls": 1,
+                            "model": m_name,
+                            "tokens_prompt": t_in,
+                            "tokens_completion": t_out,
+                            "total_tokens": t_in + t_out,
+                            "ai_latency_ms": getattr(repair_resp, "latency_ms", 0.0),
+                            "estimated_cost_usd": estimate_openai_cost_usd(m_name, t_in, t_out),
+                        }
                         # Post-Repair 4-Layer Validation
                         final_val = validate_resume(
                             output,
@@ -918,6 +988,16 @@ class ResumeParserOrchestrator:
             ),
         }
         metrics["timings_ms"]["total"] = round((time.perf_counter() - start_time) * 1000, 2)
+        if extracted.get("file_hash") and final_val.is_valid:
+            c_key = (
+                extracted["file_hash"],
+                active_mode.value,
+                PARSER_CACHE_VERSION,
+                CURRENT_SCHEMA_VERSION,
+            )
+            if len(_PARSED_RESULT_CACHE) >= _MAX_CACHE_ENTRIES:
+                _PARSED_RESULT_CACHE.pop(next(iter(_PARSED_RESULT_CACHE)))
+            _PARSED_RESULT_CACHE[c_key] = (output.model_copy(deep=True), dict(metrics))
         return output, metrics
 
     def parse_normalized(

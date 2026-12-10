@@ -99,6 +99,27 @@ class EducationBlock:
     source_spans: List[Tuple[int, int]] = field(default_factory=list)
 
 
+_ABBREV_INSTITUTION_RE = re.compile(
+    r"\b(?:IIT|NIT|IIIT|BITS|VIT|SRM|DTU|NSUT|IIEST|IISc|DAVV|IET|COEP|VJTI|RVCE|BMSCE|MANIT|VNIT|SVNIT|MIT|CMU|UCLA|NYU|Stanford|Harvard|Oxford|Cambridge)\b",
+    re.IGNORECASE,
+)
+
+_FIELD_DATE_TAIL_RE = re.compile(
+    r"(?:\s*[—–\-|,/]\s*(?:expected|present|current|ongoing|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|(?:19|20)\d{2})\b.*$|"
+    r"\s+\b(?:expected|present|current|ongoing)\b.*$|"
+    r"\s+\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(?:19|20)\d{2}\b.*$|"
+    r"\s+\b(?:19|20)\d{2}\s*(?:[-–—to]+.*)?$)",
+    re.IGNORECASE,
+)
+
+
+def _clean_field_of_study(raw_field: Optional[str]) -> Optional[str]:
+    if not raw_field:
+        return None
+    cleaned = _FIELD_DATE_TAIL_RE.sub("", raw_field).strip(" \t,|-–—/:()")
+    return cleaned or None
+
+
 def extract_degree_and_field(text: str) -> Tuple[Optional[str], Optional[str]]:
     """
     Identifies degree title and field of study (specialization) cleanly without
@@ -171,12 +192,14 @@ def extract_degree_and_field(text: str) -> Tuple[Optional[str], Optional[str]]:
         if field_match:
             field = field_match.group(0).strip()
 
-    return degree, field
+    return degree, _clean_field_of_study(field)
 
 
 def is_institution_line(line: str) -> bool:
     """Checks if a given line contains an educational institution name."""
     lower = line.lower()
+    if _ABBREV_INSTITUTION_RE.search(line):
+        return True
     return any(
         re.search(rf"\b{re.escape(k)}\b", lower) if len(k) <= 4 else k in lower
         for k in INSTITUTION_KEYWORDS
@@ -295,10 +318,13 @@ def parse_education_blocks(education_text: str) -> List[EducationBlock]:
 
         deg, fld = extract_degree_and_field(line)
         inst = is_institution_line(line)
-        inst_name = _extract_institution_from_segment(line) or (line if inst and not deg else None)
         dates = parse_date_range(line)
         has_dates = bool(dates[0] or dates[1])
         grd = extract_grade(line)
+        if inst and not deg and not has_dates and not grd:
+            inst_name = line.strip()
+        else:
+            inst_name = _extract_institution_from_segment(line) or (line if inst and not deg else None)
 
         # Decide whether to start a new block
         # Start new block if:

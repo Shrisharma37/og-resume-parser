@@ -16,6 +16,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import random
 import re
 import time
 from typing import Any, Dict, List, Literal, Optional
@@ -66,6 +67,92 @@ except ImportError:
     OPENAI_AVAILABLE = False
 
 DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
+DEFAULT_OPENAI_TIMEOUT_S = 15.0
+DEFAULT_OPENAI_MAX_TOKENS = 1500
+
+# Configurable pricing per 1M tokens (USD) for telemetry estimation only
+DEFAULT_MODEL_PRICING_PER_1M: Dict[str, Dict[str, float]] = {
+    "gpt-4o-mini": {"input": 0.15, "output": 0.60},
+    "gpt-4o": {"input": 2.50, "output": 10.00},
+    "gpt-4.1-mini": {"input": 0.40, "output": 1.60},
+}
+
+_REPAIR_JSON_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "repair_id": {"type": "string"},
+        "patches": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "entity_type": {
+                        "type": "string",
+                        "enum": ["profile", "education", "experience", "project", "skill"],
+                    },
+                    "entity_index": {"type": ["integer", "null"]},
+                    "action": {
+                        "type": "string",
+                        "enum": ["create", "update", "reject"],
+                    },
+                    "fields": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "properties": {
+                                "field": {"type": "string"},
+                                "value": {"type": "string"},
+                                "confidence": {"type": "number"},
+                                "evidence": {"type": "string"},
+                                "reasoning": {"type": "string"},
+                                "is_supported_by_source": {"type": "boolean"},
+                            },
+                            "required": [
+                                "field",
+                                "value",
+                                "confidence",
+                                "evidence",
+                                "reasoning",
+                                "is_supported_by_source",
+                            ],
+                        },
+                    },
+                },
+                "required": ["entity_type", "entity_index", "action", "fields"],
+            },
+        },
+        "unresolved": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "field": {"type": ["string", "null"]},
+                    "reason": {"type": ["string", "null"]},
+                    "snippet": {"type": ["string", "null"]},
+                },
+                "required": ["field", "reason", "snippet"],
+            },
+        },
+    },
+    "required": ["repair_id", "patches", "unresolved"],
+}
+
+
+def estimate_openai_cost_usd(
+    model_name: str, tokens_prompt: int, tokens_completion: int
+) -> Optional[float]:
+    """Estimate USD cost using configurable pricing table (returns None for unknown models)."""
+    pricing = DEFAULT_MODEL_PRICING_PER_1M.get(model_name)
+    if not pricing:
+        return None
+    cost = (tokens_prompt / 1_000_000.0) * pricing["input"] + (
+        tokens_completion / 1_000_000.0
+    ) * pricing["output"]
+    return round(cost, 6)
 
 
 # =========================================================================
@@ -157,9 +244,24 @@ class OpenAIRepairClient:
         max_retries = 2
         last_error: Optional[Exception] = None
         t_start = time.perf_counter()
+        use_strict_schema = True
+        timeout_s = float(os.getenv("OPENAI_TIMEOUT_S", str(DEFAULT_OPENAI_TIMEOUT_S)))
+        max_tokens = int(os.getenv("OPENAI_MAX_TOKENS", str(DEFAULT_OPENAI_MAX_TOKENS)))
 
         for attempt in range(max_retries + 1):
             try:
+                resp_fmt: Dict[str, Any] = (
+                    {
+                        "type": "json_schema",
+                        "json_schema": {
+                            "name": "repair_response",
+                            "strict": True,
+                            "schema": _REPAIR_JSON_SCHEMA,
+                        },
+                    }
+                    if use_strict_schema
+                    else {"type": "json_object"}
+                )
                 response = self.client.chat.completions.create(
                     model=self.model_name,
                     messages=[
@@ -173,13 +275,22 @@ class OpenAIRepairClient:
                         },
                         {"role": "user", "content": prompt},
                     ],
-                    response_format={"type": "json_object"},
+                    response_format=resp_fmt,
                     temperature=0.0,
+                    max_tokens=max_tokens,
+                    timeout=timeout_s,
                 )
 
                 raw_text: Optional[str] = None
                 if hasattr(response, "choices") and response.choices:
-                    raw_text = response.choices[0].message.content
+                    choice0 = response.choices[0]
+                    msg0 = getattr(choice0, "message", None)
+                    refusal = getattr(msg0, "refusal", None) if msg0 else None
+                    if refusal:
+                        raise ValueError(f"Model refusal: {refusal}")
+                    if getattr(choice0, "finish_reason", None) == "length":
+                        raise ValueError("OpenAI response truncated due to max_tokens limit")
+                    raw_text = msg0.content if msg0 else None
                 elif hasattr(response, "text"):
                     raw_text = response.text
 
@@ -205,6 +316,13 @@ class OpenAIRepairClient:
                 err_low = err_msg.lower()
                 logger.warning("OpenAI repair attempt %d failed: %s", attempt + 1, err_msg)
 
+                # Fallback to json_object if model/mock rejects json_schema strict mode
+                if use_strict_schema and any(
+                    tok in err_low for tok in ("json_schema", "response_format", "unsupported", "strict")
+                ):
+                    use_strict_schema = False
+                    continue
+
                 # Do not retry permanent authentication / permission errors
                 if any(
                     tok in err_low
@@ -213,7 +331,7 @@ class OpenAIRepairClient:
                     break
 
                 if attempt < max_retries:
-                    time.sleep(1.0 * (2 ** attempt))
+                    time.sleep(1.0 * (2 ** attempt) + random.uniform(0.0, 0.3))
 
         return RepairResponse(
             repair_id=request.repair_id,

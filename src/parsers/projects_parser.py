@@ -395,6 +395,7 @@ def _is_standalone_project_title(
     line: str,
     current_candidate: Optional[ProjectCandidate],
     saw_blank_line: bool,
+    prev_was_meta: bool = False,
 ) -> bool:
     """
     Detects standalone un-delimited project headings (e.g. 'Project B', 'CodeLint',
@@ -425,12 +426,18 @@ def _is_standalone_project_title(
     if not (1 <= len(words) <= 8) or len(s) > 80:
         return False
 
+    # Never treat a pure comma-separated tech keyword list as a project title
+    if "," in s:
+        skill_hits = sum(1 for bucket in extract_skills(s).values() for _ in bucket)
+        if skill_hits >= 2:
+            return False
+
     prev_finished = bool(
         (current_candidate.highlights and current_candidate.highlights[-1].rstrip().endswith((".", "!", "?")))
         or current_candidate.technologies
         or current_candidate.link
     )
-    return saw_blank_line or prev_finished
+    return saw_blank_line or prev_finished or prev_was_meta
 
 
 def _is_project_bullet_continuation(
@@ -477,6 +484,7 @@ def parse_projects_candidates(
     current_candidate: Optional[ProjectCandidate] = None
     last_was_bullet = False
     saw_blank_line = False
+    prev_was_meta = False
 
     for raw_ln in raw_lines_all:
         line = raw_ln.strip()
@@ -498,6 +506,7 @@ def parse_projects_candidates(
             current_candidate.role = role_match.group(1).strip()
             current_candidate.raw_lines.append(line)
             last_was_bullet = False
+            prev_was_meta = True
             continue
 
         tech_match = TECH_DELIM_RE.search(clean_text)
@@ -509,6 +518,7 @@ def parse_projects_candidates(
                 current_candidate.link = line_link
             current_candidate.raw_lines.append(line)
             last_was_bullet = False
+            prev_was_meta = True
             continue
 
         if is_bullet:
@@ -519,11 +529,13 @@ def parse_projects_candidates(
                 if not current_candidate.link:
                     current_candidate.link = line_link
                 last_was_bullet = False
+                prev_was_meta = True
                 continue
             current_candidate.highlights.append(clean_text)
             if line_link and not current_candidate.link:
                 current_candidate.link = line_link
             last_was_bullet = True
+            prev_was_meta = False
             continue
 
         if date_range:
@@ -536,6 +548,7 @@ def parse_projects_candidates(
                     current_candidate.link = line_link
                 current_candidate.raw_lines.append(line)
                 last_was_bullet = False
+                prev_was_meta = True
                 continue
 
             if current_candidate and (current_candidate.name or current_candidate.highlights):
@@ -543,7 +556,7 @@ def parse_projects_candidates(
 
             raw_match = date_range.get("raw_match", "")
             proj_title = re.sub(re.escape(raw_match), "", line, flags=re.IGNORECASE) if raw_match else line
-            proj_title = proj_title.strip().strip(",|-/:")
+            proj_title = re.sub(r"\(\s*\)|\[\s*\]", "", proj_title).strip().strip(",|-/:")
             if proj_title.lower() in _GENERIC_TITLES:
                 proj_title = None
 
@@ -555,6 +568,7 @@ def parse_projects_candidates(
                 link=line_link,
             )
             last_was_bullet = False
+            prev_was_meta = False
             continue
 
         # Pure or labeled URL line (e.g. "https://..." or "GitHub: https://...") belongs to current project
@@ -570,13 +584,23 @@ def parse_projects_candidates(
                     current_candidate.link = line_link
                 current_candidate.raw_lines.append(line)
             last_was_bullet = False
+            prev_was_meta = True
             continue
 
-        # Check if line is a standalone role for current project
-        if current_candidate and not current_candidate.role and _ROLE_KEYWORD_RE and _ROLE_KEYWORD_RE.search(clean_text) and len(clean_text.split()) <= 4:
+        # Check if line is a standalone role for current project (only if it doesn't look like a new project header)
+        if (
+            current_candidate
+            and not current_candidate.role
+            and not (was_blank_before and (current_candidate.highlights or current_candidate.technologies))
+            and not _looks_like_project_header(line)
+            and _ROLE_KEYWORD_RE
+            and _ROLE_KEYWORD_RE.search(clean_text)
+            and len(clean_text.split()) <= 4
+        ):
             current_candidate.role = clean_text
             current_candidate.raw_lines.append(line)
             last_was_bullet = False
+            prev_was_meta = True
             continue
 
         starts_new_project = False
@@ -589,16 +613,14 @@ def parse_projects_candidates(
                     link=line_link,
                 )
                 last_was_bullet = True
+                prev_was_meta = False
                 continue
             starts_new_project = True
-        elif (
-            current_candidate.name
-            and (current_candidate.highlights or current_candidate.role or current_candidate.technologies or current_candidate.link)
-            and _looks_like_project_header(line)
-        ):
+        elif current_candidate.name and (current_candidate.highlights or current_candidate.role or current_candidate.technologies) and _looks_like_project_header(line):
             starts_new_project = True
-        elif _is_standalone_project_title(line, current_candidate, was_blank_before):
+        elif _is_standalone_project_title(line, current_candidate, was_blank_before, prev_was_meta=prev_was_meta):
             starts_new_project = True
+        prev_was_meta = False
 
         if starts_new_project:
             if current_candidate:

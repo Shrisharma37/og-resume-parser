@@ -171,6 +171,16 @@ class MongoDBClient:
 
         # Convert to strict JSON-compatible dictionary (handles datetime / urls cleanly)
         doc: Dict[str, Any] = json.loads(validated_model.model_dump_json())
+        # Strip generic description fields from newly persisted MongoDB documents
+        for proj_item in doc.get("projects") or []:
+            if isinstance(proj_item, dict):
+                proj_item.pop("description", None)
+        for exp_item in doc.get("experience") or []:
+            if isinstance(exp_item, dict):
+                exp_item.pop("description", None)
+        for ach_item in doc.get("achievement_details") or []:
+            if isinstance(ach_item, dict):
+                ach_item.pop("description", None)
         doc["uploaded_at"] = datetime.now(timezone.utc).isoformat()
         doc = _ensure_schema_version(doc)
 

@@ -382,3 +382,51 @@ Postman — API Fundamentals Student Expert (2025)
     assert len(target["achievements"]) >= 3
     assert len(target["certifications"]) == 9
     assert all(c["name"] for c in target["certifications"])
+
+
+def test_diverse_certification_formats_and_multiline_wrapped_pdfs():
+    resume_txt = """Ananya Verma
+ananya@example.com | +91-9811111111
+
+CERTIFICATIONS & COURSES
+• Java and Spring Boot Certification - Udemy (2025)
+• AWS Certified Solutions Architect | Amazon Web Services | Mar 2025
+• Machine Learning Specialization
+  Coursera (2024)
+  Credential ID: ML-99210
+  https://coursera.org/verify/ML99210
+• Python for Everybody - 2024
+• Cisco CCNAv7: Introduction to Networks (Cisco, 2024)
+"""
+    pdf_bytes = _text_to_pdf_bytes(resume_txt)
+    orch = ResumeParserOrchestrator(default_mode=ProcessingMode.LOCAL_FAST)
+    output, _ = orch.parse(pdf_bytes, "certs_test.pdf")
+    target = to_target_resume_json(output)
+
+    certs = target["certifications"]
+    assert len(certs) == 5, f"Expected 5 merged certs, got: {certs}"
+
+    udemy = next(c for c in certs if "Spring Boot" in c["name"])
+    assert udemy["issuing_organization"] == "Udemy"
+    assert udemy["year"] == 2025
+    assert set(udemy["skills"]) >= {"Java", "Spring Boot"}
+
+    aws = next(c for c in certs if "Solutions Architect" in c["name"])
+    assert aws["issuing_organization"] == "Amazon Web Services"
+    assert aws["issue_date"] == "Mar 2025"
+    assert aws["year"] == 2025
+
+    ml = next(c for c in certs if "Machine Learning" in c["name"])
+    assert ml["issuing_organization"] == "Coursera"
+    assert ml["year"] == 2024
+    assert ml["credential_id"] == "ML-99210"
+    assert ml["credential_url"] == "https://coursera.org/verify/ML99210"
+
+    py = next(c for c in certs if "Python for Everybody" in c["name"])
+    assert py["name"] == "Python for Everybody"
+    assert py["year"] == 2024
+
+    cisco = next(c for c in certs if "CCNAv7" in c["name"])
+    assert cisco["issuing_organization"] == "Cisco"
+    assert cisco["year"] == 2024
+    assert "CCNAv7: Introduction to Networks" in cisco["name"]

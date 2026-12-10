@@ -124,6 +124,18 @@ def _is_probable_company(candidate: str) -> bool:
     return bool(tokens & ORG_INDICATORS)
 
 
+_STRONG_ORG_SUFFIXES = {
+    "inc", "corp", "corporation", "ltd", "limited", "llc", "gmbh",
+    "solutions", "systems", "labs", "services", "studio", "group",
+    "holdings", "company", "technologies", "enterprises", "pvt",
+}
+
+
+def _has_strong_org_suffix(candidate: str) -> bool:
+    tokens = set(re.findall(r"\b[a-zA-Z]+\b", candidate.lower()))
+    return bool(tokens & _STRONG_ORG_SUFFIXES)
+
+
 def _split_compound_header(line: str) -> Tuple[Optional[str], Optional[str], Optional[str]]:
     """Disambiguates single-line headers like 'Senior Engineer | Google | Mountain View, CA'."""
     delimiters = [" | ", " - ", " – ", " — ", " // ", " at "]
@@ -146,9 +158,11 @@ def _split_compound_header(line: str) -> Tuple[Optional[str], Optional[str], Opt
 
     if len(parts) == 1:
         text = parts[0]
-        if _is_probable_role(text):
+        if _has_strong_org_suffix(text):
+            company = text
+        elif _is_probable_role(text):
             role = text
-        elif len(text.split()) <= 5 and not text.endswith("."):
+        elif _is_probable_company(text) or (len(text.split()) <= 5 and not text.endswith(".")):
             company = text
     elif len(parts) == 2:
         p0, p1 = parts[0], parts[1]
@@ -512,32 +526,15 @@ def parse_experience_candidates(
             i += 1
             continue
 
-        # Lookahead: Check if this line starts a new candidate entry
-        has_compound_delim = any(d in line for d in [" | ", " - ", " – ", " — ", " // ", " at "])
-        is_new_header_after_bullets = (
-            current_candidate is not None
-            and bool(current_candidate.highlights)
-            and not _is_bullet_continuation(line, last_was_bullet, bool(current_candidate.highlights))
-            and (
-                (has_compound_delim and len(line.split()) <= 12)
-                or (
-                    not line.endswith(".")
-                    and len(line.split()) <= 6
-                    and (_is_probable_role(line) or _is_probable_company(line) or line.istitle())
-                )
-            )
-        )
+        # Lookahead: Check if this line starts a new candidate entry.
+        # Guard against splitting when company is not yet filled and line looks like an organization.
         if (
             current_candidate
-            and (
-                (
-                    current_candidate.title
-                    and (current_candidate.company or current_candidate.start_date or current_candidate.highlights)
-                    and _is_probable_role(line)
-                    and len(line.split()) <= 8
-                )
-                or is_new_header_after_bullets
-            )
+            and current_candidate.title
+            and (current_candidate.company or current_candidate.highlights)
+            and _is_probable_role(line)
+            and not (_is_probable_company(line) and not current_candidate.company)
+            and len(line.split()) <= 8
         ):
             raw_candidates.append(current_candidate)
             current_candidate = None

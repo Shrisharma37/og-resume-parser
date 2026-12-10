@@ -445,8 +445,6 @@ class RepairPlanner:
                 missing_fields.append("role")
             if not exp.start_date and not exp.end_date:
                 missing_fields.append("dates")
-            if not exp.description or len(exp.description.strip()) < 20:
-                missing_fields.append("description")
 
             # Check chronology contradiction
             if _is_date_inverted(exp.start_date, exp.end_date):
@@ -489,7 +487,7 @@ class RepairPlanner:
                 RepairTarget(
                     entity_type="experience",
                     entity_index=len(canonical_resume.experience) + u_idx,
-                    fields=["company", "role", "description", "start_date", "end_date"],
+                    fields=["company", "role", "start_date", "end_date"],
                     reason="validation_failed",
                     current_value=snippet,
                     heuristic_confidence=u_exp.get("confidence", 0.2),
@@ -507,8 +505,6 @@ class RepairPlanner:
                 missing_fields.append("title")
             if not proj.role and _has_explicit_project_role_signal(proj, raw_text):
                 missing_fields.append("role")
-            if not proj.description or len(proj.description.strip()) < 15:
-                missing_fields.append("description")
 
             proj_text = f"{title} {proj.description or ''}"
             if not proj.technologies and _TECH_STACK_SIGNAL_RE.search(proj_text):
@@ -537,7 +533,7 @@ class RepairPlanner:
             raw_lines = u_proj.get("raw_lines", [])
             snippet = "\n".join(raw_lines)
             context_snippets.append(snippet)
-            unresolved_fields = ["title", "description", "technologies"]
+            unresolved_fields = ["title", "technologies"]
             if _has_explicit_project_role_signal_text(snippet):
                 unresolved_fields.insert(1, "role")
             targets.append(

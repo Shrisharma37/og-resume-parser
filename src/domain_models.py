@@ -67,7 +67,9 @@ class SkillEvidence(BaseModel):
 
     text: str
     source_section: str | None = None
+    source_name: str | None = None
     match_type: Literal["explicit", "alias", "semantic", "unsupported"] = "explicit"
+    extraction_type: Literal["explicit", "inferred"] = "explicit"
     page: int | None = None
     start: int | None = None
     end: int | None = None
@@ -84,6 +86,8 @@ SkillCategory = Literal[
     "security",
     "developer_tools",
     "design_product",
+    "domain_specific",
+    "soft_skills",
     "other",
 ]
 

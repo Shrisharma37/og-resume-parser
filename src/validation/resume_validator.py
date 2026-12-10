@@ -479,20 +479,19 @@ def validate_fields(
                     value=proj.title,
                 )
             )
-        if not proj.description or not proj.description.strip():
-            issues.append(
-                ValidationIssue(
-                    layer="field",
-                    severity="warning",
-                    field_path=f"{prefix}.description",
-                    message=f"Project '{proj.title or idx}' has missing description",
-                )
-            )
-        else:
+        proj_text_for_skills = " ".join(
+            p for p in [
+                proj.title or "",
+                proj.description or "",
+                " ".join(proj.features or []),
+                " ".join(proj.implementation_details or []),
+            ] if p
+        )
+        if proj_text_for_skills.strip():
             from src.parsers.skills_parser import extract_skills as _extract_skills
             desc_skills = {
                 s
-                for bucket, skills in _extract_skills(f"{proj.title or ''} {proj.description}").items()
+                for bucket, skills in _extract_skills(proj_text_for_skills).items()
                 for s in skills
                 if s.lower() not in {"user experience", "artificial intelligence", "machine learning", "deep learning", "natural language processing", "computer vision", "retrieval-augmented generation", "scalability"}
             }
@@ -504,7 +503,7 @@ def validate_fields(
                         layer="field",
                         severity="warning",
                         field_path=f"{prefix}.technologies",
-                        message=f"Named technologies present in description missing from project technologies: {', '.join(missing_named)}",
+                        message=f"Named technologies present in project text missing from project technologies: {', '.join(missing_named)}",
                         value=missing_named,
                     )
                 )
@@ -1206,7 +1205,6 @@ def _build_field_states_and_confidence(
     # 4. Project fields
     for idx, proj in enumerate(legacy.projects):
         _classify_field(f"projects[{idx}].title", proj.title or proj.name, optional=False)
-        _classify_field(f"projects[{idx}].description", proj.description, optional=False)
         _classify_field(f"projects[{idx}].role", proj.role, optional=True)
         _classify_field(
             f"projects[{idx}].technologies",
@@ -1238,7 +1236,7 @@ def _build_field_states_and_confidence(
     prof_core = ["profile.full_name", "profile.email", "profile.phone"]
     edu_core = [f"education[{i}].{f}" for i in range(len(legacy.education)) for f in ("institution", "degree", "end_date")]
     exp_core = [f"experience[{i}].{f}" for i in range(len(legacy.experience)) for f in ("company", "role")]
-    proj_core = [f"projects[{i}].{f}" for i in range(len(legacy.projects)) for f in ("title", "description")]
+    proj_core = [f"projects[{i}].{f}" for i in range(len(legacy.projects)) for f in ("title",)]
 
     sec_scores: Dict[str, float] = {}
     sec_explanations: Dict[str, str] = {}

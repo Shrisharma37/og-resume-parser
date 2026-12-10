@@ -169,6 +169,49 @@ SEMANTIC_CAPABILITY_RULES: List[Tuple[str, str, List[re.Pattern[str]]]] = [
             ),
         ],
     ),
+    (
+        "QR Code Integration",
+        "domain_specific",
+        [
+            re.compile(r"\b(?:using|via|with|based)\s+qr\s+codes?\b|\bqr[- ]based\b|\bqr\s+code\s+(?:scanning|generation|integration|attendance|check[- ]?in)\b", re.IGNORECASE),
+        ],
+    ),
+    (
+        "Database Management",
+        "databases",
+        [
+            re.compile(r"\b(?:stores?|storing|persists?|persisting|manages?|managing|retriev(?:e|ing))\s+(?:[a-z]+\s+){0,3}(?:records?|data|entries)\s+(?:in|with|using)\b", re.IGNORECASE),
+            re.compile(r"\b(?:database|db)\s+(?:schema|design|management|administration|migrations?)\b", re.IGNORECASE),
+        ],
+    ),
+    (
+        "Attendance Management Systems",
+        "domain_specific",
+        [
+            re.compile(r"\battendance\s+management\b|\b(?:mark|track|record)\s+attendance\b", re.IGNORECASE),
+        ],
+    ),
+    (
+        "Dashboard Development",
+        "frameworks_libraries",
+        [
+            re.compile(r"\b(?:admin|analytics|monitoring|management|interactive|reporting)\s+dashboard\b", re.IGNORECASE),
+        ],
+    ),
+    (
+        "Team Leadership",
+        "soft_skills",
+        [
+            re.compile(r"\b(?:led|managed|headed|spearheaded|mentored|supervised)\s+(?:a\s+)?(?:team\s+of\s+\d+|(?:\d+\+?\s+)?(?:developers|engineers|members|interns|students))\b", re.IGNORECASE),
+        ],
+    ),
+    (
+        "Cross-Functional Collaboration",
+        "soft_skills",
+        [
+            re.compile(r"\bcollaborat(?:ed|ing)\s+(?:closely\s+)?with\s+cross[- ]functional\s+teams?\b", re.IGNORECASE),
+        ],
+    ),
 ]
 
 # Company names or titles that contain ambiguous tech keywords (e.g. "Go Corp", "Go Inc")
@@ -302,6 +345,10 @@ for _cat, _skill_set in SKILL_TAXONOMY.items():
                 SKILL_CATEGORY_MAP[_sk] = _cat  # type: ignore[assignment]
             if _sk.lower() not in SKILL_CATEGORY_MAP:
                 SKILL_CATEGORY_MAP[_sk.lower()] = _cat  # type: ignore[assignment]
+
+for _sem_name, _sem_cat, _ in SEMANTIC_CAPABILITY_RULES:
+    SKILL_CATEGORY_MAP.setdefault(_sem_name, _sem_cat)  # type: ignore[arg-type]
+    SKILL_CATEGORY_MAP.setdefault(_sem_name.lower(), _sem_cat)  # type: ignore[arg-type]
 
 
 def _categorize_skill(skill_name: str) -> SkillCategory:
@@ -692,3 +739,153 @@ def extract_skills(text: str) -> Dict[str, List[str]]:
         categorized[cat].sort()
 
     return categorized
+
+
+def aggregate_candidate_skills(
+    *,
+    skills_text: str = "",
+    projects: Optional[List[Any]] = None,
+    experience: Optional[List[Any]] = None,
+    certifications: Optional[List[str]] = None,
+    raw_full_text: str = "",
+) -> Tuple[List[Skill], List[Skill]]:
+    """
+    Centralized multi-source skill aggregation across technical_skills, projects,
+    experience, and certifications. Deduplicates by canonical name, merges all
+    supporting SkillEvidence records, and tags extraction_type ('explicit' vs 'inferred').
+    """
+    merged: Dict[str, Skill] = {}
+    low_conf_merged: Dict[str, Skill] = {}
+
+    def _absorb(
+        skills: List[Skill],
+        low_skills: List[Skill],
+        source_label: str,
+        source_name: Optional[str] = None,
+    ) -> None:
+        for sk in skills:
+            key = sk.canonical_name.lower()
+            tagged_evs: List[SkillEvidence] = []
+            for ev in sk.evidence:
+                ext_type = "inferred" if ev.match_type == "semantic" else "explicit"
+                tagged_evs.append(
+                    SkillEvidence(
+                        text=ev.text,
+                        source_section=ev.source_section or source_label,
+                        source_name=ev.source_name or source_name,
+                        match_type=ev.match_type,
+                        extraction_type=ext_type,  # type: ignore[arg-type]
+                        page=ev.page,
+                        start=ev.start,
+                        end=ev.end,
+                    )
+                )
+            if key not in merged:
+                merged[key] = Skill(
+                    canonical_name=sk.canonical_name,
+                    category=sk.category,
+                    confidence=sk.confidence,
+                    evidence=tagged_evs,
+                    proficiency="unknown",
+                )
+            else:
+                existing = merged[key]
+                existing.confidence = max(existing.confidence, sk.confidence)
+                for tev in tagged_evs:
+                    if not any(
+                        e.text == tev.text and e.source_section == tev.source_section and e.source_name == tev.source_name
+                        for e in existing.evidence
+                    ):
+                        existing.evidence.append(tev)
+
+        for lsk in low_skills:
+            lkey = lsk.canonical_name.lower()
+            if lkey not in merged and lkey not in low_conf_merged:
+                low_conf_merged[lkey] = lsk
+
+    # 1. Explicit Technical Skills section
+    if skills_text and skills_text.strip():
+        acc, low = extract_skills_with_evidence(
+            skills_text,
+            source_section="technical_skills",
+            raw_full_text=raw_full_text or skills_text,
+            enable_semantic=False,
+        )
+        _absorb(acc, low, "technical_skills")
+
+    # 2. Projects (explicit technologies + body bullets/features, never title-only guessing)
+    for proj in projects or []:
+        p_name = getattr(proj, "name", None) or getattr(proj, "title", None)
+        body_parts: List[str] = []
+        for field_name in ("features", "implementation_details", "contributions", "achievements"):
+            vals = getattr(proj, field_name, None) or []
+            body_parts.extend(str(v) for v in vals if v)
+        if getattr(proj, "description", None):
+            body_parts.append(str(proj.description))
+        body_text = "\n".join(body_parts)
+        if body_text.strip():
+            acc, low = extract_skills_with_evidence(
+                body_text,
+                source_section="project",
+                raw_full_text=raw_full_text or body_text,
+                enable_semantic=True,
+            )
+            _absorb(acc, low, "project", source_name=p_name)
+
+        # Also absorb explicitly validated project.technologies
+        proj_techs = getattr(proj, "technologies", None) or []
+        if proj_techs:
+            tech_blob = ", ".join(str(t) for t in proj_techs if t)
+            acc_t, low_t = extract_skills_with_evidence(
+                tech_blob,
+                source_section="project",
+                raw_full_text=raw_full_text or tech_blob,
+                enable_semantic=False,
+            )
+            _absorb(acc_t, low_t, "project", source_name=p_name)
+
+    # 3. Experience (responsibilities + achievements + explicit technologies)
+    for exp in experience or []:
+        comp_name = getattr(exp, "company", None) or getattr(exp, "organization", None)
+        exp_parts: List[str] = []
+        for field_name in ("responsibilities", "achievements"):
+            vals = getattr(exp, field_name, None) or []
+            exp_parts.extend(str(v) for v in vals if v)
+        if getattr(exp, "description", None):
+            exp_parts.append(str(exp.description))
+        exp_body = "\n".join(exp_parts)
+        if exp_body.strip():
+            acc, low = extract_skills_with_evidence(
+                exp_body,
+                source_section="experience",
+                raw_full_text=raw_full_text or exp_body,
+                enable_semantic=True,
+            )
+            _absorb(acc, low, "experience", source_name=comp_name)
+
+        exp_techs = getattr(exp, "technologies", None) or []
+        if exp_techs:
+            tech_blob = ", ".join(str(t) for t in exp_techs if t)
+            acc_t, low_t = extract_skills_with_evidence(
+                tech_blob,
+                source_section="experience",
+                raw_full_text=raw_full_text or tech_blob,
+                enable_semantic=False,
+            )
+            _absorb(acc_t, low_t, "experience", source_name=comp_name)
+
+    # 4. Certifications
+    if certifications:
+        cert_blob = "\n".join(str(c) for c in certifications if c)
+        if cert_blob.strip():
+            acc, low = extract_skills_with_evidence(
+                cert_blob,
+                source_section="certification",
+                raw_full_text=raw_full_text or cert_blob,
+                enable_semantic=False,
+            )
+            _absorb(acc, low, "certification")
+
+    accepted = sorted(merged.values(), key=lambda s: s.canonical_name)
+    low_list = sorted(low_conf_merged.values(), key=lambda s: s.canonical_name)
+    return accepted, low_list

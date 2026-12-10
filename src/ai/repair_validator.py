@@ -16,7 +16,7 @@ import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 from pydantic import EmailStr, HttpUrl, TypeAdapter, ValidationError
 
-from src.ai.gemini_repair_client import EntityPatch, FieldPatch, RepairResponse
+from src.ai.openai_repair_client import EntityPatch, FieldPatch, RepairResponse
 from src.ai.repair_planner import RepairRequest, RepairTarget
 from src.parsers.date_parser import validate_date_sequence, validate_date_value
 from src.parsers.skills_constants import CANONICAL_SKILL_MAP

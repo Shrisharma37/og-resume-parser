@@ -54,7 +54,7 @@ _BASE_CANONICAL_SECTIONS: Dict[str, List[str]] = {
         r"(?:key|academic|personal|technical|recent|featured|major|mini|selected|open\s+source|capstone|course)\s*projects?",
         r"(?:key|technical|engineering|selected|major|notable|capstone)\s+initiatives?",
         r"project\s+(?:work|experience|initiatives?)",
-        r"open\s+source\s+contributions?",
+        r"open\s+source(?:\s+(?:work|projects?|contributions?))?",
     ],
     "skills": [
         r"(?:technical|core|key|professional|relevant|functional|domain|software|computer|it|digital)?\s*skills?",
@@ -79,6 +79,10 @@ _BASE_CANONICAL_SECTIONS: Dict[str, List[str]] = {
         r"extracurricular(?:\s+activities)?",
         r"co-curricular(?:\s+activities)?",
         r"accomplishments?",
+        r"competitive\s+programming",
+        r"coding\s+profiles?",
+        r"notable\s+achievements?",
+        rf"leadership{CONJUNCTION}(?:activities|achievements|extracurriculars?)",
     ],
     "publications": [
         r"publications?",

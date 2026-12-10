@@ -1,0 +1,148 @@
+{
+  "profile": {
+    "full_name": "Rohan Verma",
+    "summary": "Backend Engineer focused on distributed APIs and relational storage systems.",
+    "contact": {
+      "email": "rohan.verma@example.com",
+      "phone": "+1-555-0141",
+      "location": "Austin, TX"
+    },
+    "links": {
+      "github": "https://github.com/rohanvermadev",
+      "linkedin": "https://linkedin.com/in/rohan-verma-dev",
+      "portfolio": null
+    }
+  },
+  "education": {
+    "degree": {
+      "institution": "University of Texas",
+      "Course": "B.S",
+      "specialization": "Computer Science",
+      "start_year": 2019,
+      "end_year": 2023,
+      "cgpa": 3.82,
+      "backlogs": null
+    },
+    "schooling": {
+      "class_10_percentage": null,
+      "class_12_percentage": null,
+      "class_10_school": null,
+      "class_12_school": null,
+      "class_10_year": null,
+      "class_12_year": null
+    },
+    "entries": [
+      {
+        "institution": "University of Texas",
+        "degree": "B.S",
+        "course": "B.S",
+        "specialization": "Computer Science",
+        "start_year": 2019,
+        "end_year": 2023,
+        "graduation_year": 2023,
+        "cgpa": 3.82,
+        "percentage": null,
+        "backlogs": null
+      }
+    ]
+  },
+  "technical_skills": {
+    "skills": [
+      "Docker",
+      "FastAPI",
+      "Git",
+      "Go",
+      "PostgreSQL",
+      "Python",
+      "SQL"
+    ],
+    "categories": {
+      "Programming Languages": [
+        "Go",
+        "Python",
+        "SQL"
+      ],
+      "AI/ML": [],
+      "Backend": [
+        "FastAPI"
+      ],
+      "Frontend": [],
+      "Cloud & DevOps": [
+        "Docker"
+      ],
+      "Databases": [
+        "PostgreSQL"
+      ],
+      "Frameworks & Libraries": [],
+      "Tools": [
+        "Git"
+      ]
+    }
+  },
+  "projects": [
+    {
+      "name": "LedgerFlow",
+      "subtitle": "Transaction Audit Engine",
+      "role": null,
+      "description": "Built event ingestion pipelines in Go and PostgreSQL.",
+      "problem_statement": null,
+      "technologies": [
+        "Go",
+        "PostgreSQL"
+      ],
+      "features": [],
+      "implementation_details": [
+        "Built event ingestion pipelines in Go and PostgreSQL."
+      ],
+      "contributions": [
+        "Built event ingestion pipelines in Go and PostgreSQL."
+      ],
+      "achievements": [],
+      "url": null
+    }
+  ],
+  "experience": [
+    {
+      "company": "CloudScale Labs",
+      "organization": "CloudScale Labs",
+      "role": "Backend Engineer",
+      "employment_type": "full_time",
+      "start_date": "2023-07",
+      "end_date": null,
+      "description": "Designed REST API endpoints in FastAPI for customer billing without using Redis.\nImplemented user authentication and role-based access control backed by PostgreSQL.\nEager to learn Rust for low-latency gateway components.",
+      "responsibilities": [
+        "Designed REST API endpoints in FastAPI for customer billing without using Redis.",
+        "Implemented user authentication and role-based access control backed by PostgreSQL.",
+        "Eager to learn Rust for low-latency gateway components."
+      ],
+      "technologies": [
+        "API Development",
+        "Authentication",
+        "FastAPI",
+        "PostgreSQL",
+        "REST API"
+      ],
+      "achievements": []
+    },
+    {
+      "company": "Nimbus Systems",
+      "organization": "Nimbus Systems",
+      "role": "Software Engineering Intern",
+      "employment_type": "internship",
+      "start_date": "2022-05",
+      "end_date": "2022-08",
+      "description": "Built automated deployment scripts in Python and wrote unit tests with pytest.",
+      "responsibilities": [
+        "Built automated deployment scripts in Python and wrote unit tests with pytest."
+      ],
+      "technologies": [
+        "Pytest",
+        "Python",
+        "Unit Testing"
+      ],
+      "achievements": []
+    }
+  ],
+  "achievements": [],
+  "certifications": []
+}

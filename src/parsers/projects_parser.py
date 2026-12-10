@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.parsers.date_parser import extract_date_range, normalize_iso_date
 from src.parsers.knowledge_base import load_knowledge_base
+from src.parsers.section_mapper import _match_section_header
 from src.parsers.skills_parser import (
     ASPIRATIONAL_PATTERNS,
     NEGATIVE_PATTERNS,
@@ -350,7 +351,10 @@ def _looks_like_project_sentence(line: str) -> bool:
     has_header_sep = any(sep in s for sep in (" | ", " – ", " — ", " · "))
     if has_header_sep and len(s) <= 90:
         return False
-    if s.endswith(".") or len(s.split()) > 8 or _PROJECT_SENTENCE_VERB_RE.match(s):
+    words = s.split()
+    if not s.endswith(".") and 1 <= len(words) <= 6 and all(w[0].isupper() for w in words if w and w[0].isalpha()):
+        return False
+    if s.endswith(".") or len(words) > 8 or _PROJECT_SENTENCE_VERB_RE.match(s):
         return True
     return False
 
@@ -395,16 +399,23 @@ def _is_standalone_project_title(
 ) -> bool:
     """
     Detects standalone un-delimited project headings (e.g. 'Project B', 'CodeLint',
-    'OrderHub') following an already-populated project block so the prior project's
-    bullet description does not absorb the next project's title.
+    'Automated Ticketing System') following an already-populated project block so the prior
+    project's bullet description does not absorb the next project's title.
     """
     if current_candidate is None or not current_candidate.name:
         return False
-    if not (current_candidate.highlights or current_candidate.role or current_candidate.technologies):
+    if not (
+        current_candidate.highlights
+        or current_candidate.role
+        or current_candidate.technologies
+        or current_candidate.link
+    ):
         return False
 
     s = line.strip()
     if not s or s.endswith(".") or s[0].islower() or s[0] in {",", ";", ")", "]", "}", "-", "—", "–", "/"}:
+        return False
+    if _match_section_header(s) is not None:
         return False
     if _looks_like_project_sentence(s):
         return False
@@ -422,8 +433,9 @@ def _is_standalone_project_title(
             return False
 
     prev_finished = bool(
-        current_candidate.highlights
-        and current_candidate.highlights[-1].rstrip().endswith((".", "!", "?"))
+        (current_candidate.highlights and current_candidate.highlights[-1].rstrip().endswith((".", "!", "?")))
+        or current_candidate.technologies
+        or current_candidate.link
     )
     return saw_blank_line or prev_finished or prev_was_meta
 
@@ -484,6 +496,9 @@ def parse_projects_candidates(
         date_range = extract_date_range(line)
         is_bullet = bool(BULLET_RE.match(line))
         clean_text = BULLET_RE.sub("", line).strip()
+        if not is_bullet and _match_section_header(clean_text) is not None:
+            last_was_bullet = False
+            continue
         line_link = _extract_project_link(clean_text)
 
         role_match = _ROLE_LINE_RE.match(clean_text)

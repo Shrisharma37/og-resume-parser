@@ -565,6 +565,9 @@ def _parse_achievements(
                     "qualified", "runner-up", "winner", "solved", "achieved",
                     "gold category", "silver category", "finalist", "rank",
                     "air ", "distinction", "certificat", "top ", "award",
+                    "ambassador", "contributor", "team lead", "team head",
+                    "coordinator", "president", "secretary", "gssoc", "gdgoc", "nss",
+                    "hackathon", "techfest",
                 )
             )
             and not re.search(r"\d{1,3}(?:\.\d+)?%\s*\)?$", clean)
@@ -589,8 +592,22 @@ def _parse_achievements(
             ):
                 org = cand_org
 
+        if not org:
+            # Check comma-separated organization (e.g. "Operations Team Lead, GDGoC IET-DAVV" or "MeshMerize, IIT Bombay Techfest 2025")
+            head_part = re.split(r"\s*[—–]\s*", clean, maxsplit=1)[0].strip()
+            if "," in head_part:
+                after_comma = head_part.split(",", 1)[1].strip()
+                if after_comma and not re.fullmatch(r"\d{4}", after_comma):
+                    org = (re.sub(r"\s*\b(?:19|20)\d{2}\b\s*$", "", after_comma).strip() or after_comma).rstrip(".,;:")
+            elif "gssoc" in clean.lower():
+                org = "GSSoC"
+
         pos_m = re.search(
-            r"\b(Runner[\-\s]?Up|Winner|1st\s+Place|2nd\s+Place|3rd\s+Place|First\s+Prize|Finalist|"
+            r"\b(Runner[\-\s]?Up|Winner|1st\s+Place|2nd\s+Place|3rd\s+Place|First\s+Prize|"
+            r"Finalist(?:\s+and\s+team\s+lead)?|Student\s+Ambassador|"
+            r"(?:Open[\-\s]?Source\s+)?Contributor|"
+            r"(?:Operations|Content\s+and\s+Technical)\s+Team\s+(?:Lead|Head)|"
+            r"Team\s+(?:Lead|Head)|"
             r"Gold\s+Category|Silver\s+Category|All\s+India\s+Rank\s*\d+|AIR\s*\d+|Qualified)\b",
             clean,
             re.IGNORECASE,
@@ -598,7 +615,10 @@ def _parse_achievements(
         position = pos_m.group(1).strip() if pos_m else None
 
         score_m = re.search(
-            r"(\d{1,3}(?:\.\d+)?%|\d{2,4}\+(?:\s*problems?)?|score\s*[:\-]?\s*\d+(?:\.\d+)?|\d+\s*/\s*\d+)",
+            r"(Top\s+[\d,]+\s+(?:of|out\s+of)\s+[\d,]+\+?(?:\s+teams)?|"
+            r"Rank\s*#?\s*[\d,]+(?:\s+in\s+[A-Za-z]+)?|"
+            r"\d{1,3}(?:\.\d+)?%|\d{2,4}\+(?:\s*problems?)?|"
+            r"score\s*[:\-]?\s*\d+(?:\.\d+)?|\d+\s*/\s*\d+)",
             clean,
             re.IGNORECASE,
         )
@@ -617,10 +637,14 @@ def _parse_achievements(
                     break
 
         low = clean.lower()
-        if "gate" in low or "exam" in low or "rank" in low:
-            cat = "exam_or_rank"
-        elif any(k in low for k in ("runner-up", "winner", "hackathon", "summit", "competition")):
+        if any(k in low for k in ("runner-up", "winner", "hackathon", "summit", "competition", "finalist", "techfest", "devcraft", "meshmerize")):
             cat = "competition"
+        elif any(k in low for k in ("open-source", "open source", "gssoc")):
+            cat = "open_source"
+        elif any(k in low for k in ("team lead", "team head", "ambassador", "coordinator", "president", "gdgoc", "nss")):
+            cat = "leadership"
+        elif "gate" in low or "exam" in low or "rank" in low:
+            cat = "exam_or_rank"
         elif "certificat" in low or "gold category" in low:
             cat = "certification_award"
         elif "dsa" in low or "problem" in low or "leetcode" in low:

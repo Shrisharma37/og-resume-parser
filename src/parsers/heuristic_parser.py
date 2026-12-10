@@ -664,6 +664,13 @@ _EMBEDDED_ACHIEVEMENT_RE = re.compile(
 )
 
 
+_SUMMARY_BIO_PREFIX_RE = re.compile(
+    r"^(?:results[\-\s]?driven|passionate|motivated|experienced|dedicated|aspiring|final[\-\s]?year|"
+    r"(?:undergraduate|graduate|b\.?tech|computer\s+science|software)\s+(?:student|engineer|developer))\b",
+    re.IGNORECASE,
+)
+
+
 def extract_embedded_achievements(
     sections: Dict[str, str],
     projects: Optional[List[Project]] = None,
@@ -671,16 +678,18 @@ def extract_embedded_achievements(
     certifications: Optional[List[str]] = None,
     existing_achievements: Optional[List[str]] = None,
 ) -> List[str]:
-    """Extracts explicit achievement clauses embedded in summary, certs, experience, or projects without hallucination."""
+    """Extracts explicit achievement clauses embedded in certs, experience, or projects without promoting summary bios."""
     results: List[str] = list(existing_achievements or [])
     seen: set = {re.sub(r"\s+", " ", item.strip().lower()) for item in results if item and item.strip()}
 
-    def _consider(text: str) -> None:
+    def _consider(text: str, from_summary: bool = False) -> None:
         if not text:
             return
         for chunk in re.split(r"(?:\r?\n|(?<=[.!?])\s+)", text):
             clean = chunk.strip().strip("•·-* ")
             if not clean or len(clean) < 6:
+                continue
+            if from_summary and (_SUMMARY_BIO_PREFIX_RE.match(clean) or len(clean.split()) > 20):
                 continue
             if not _EMBEDDED_ACHIEVEMENT_RE.search(clean):
                 continue
@@ -693,8 +702,8 @@ def extract_embedded_achievements(
 
     summary_joined = clean_summary_text(sections.get("summary", ""))
     if summary_joined:
-        _consider(summary_joined)
-    _consider(sections.get("profile", ""))
+        _consider(summary_joined, from_summary=True)
+    _consider(sections.get("profile", ""), from_summary=True)
     for cert in certifications or []:
         _consider(cert)
     for exp in experience or []:

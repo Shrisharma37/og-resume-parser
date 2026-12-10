@@ -81,6 +81,10 @@ DATE_RANGE_PATTERN = re.compile(
     rf"({DATE_TOKEN})\s*(?:[-–—]|(?:\s+(?:to|until)\s+))\s*({DATE_TOKEN}|{PRESENT_TOKEN})",
     re.IGNORECASE,
 )
+SHARED_YEAR_MONTH_RANGE_PATTERN = re.compile(
+    rf"({MONTH_NAME_TOKEN})\s*(?:[-–—]|(?:\s+(?:to|until)\s+))\s*({MONTH_NAME_TOKEN})\s*,?\s*({YEAR_TOKEN})",
+    re.IGNORECASE,
+)
 SINGLE_DATE_PATTERN = re.compile(rf"(?<!\d)({DATE_TOKEN})(?!\d)", re.IGNORECASE)
 
 GRADUATION_CONTEXT_RE = re.compile(
@@ -332,6 +336,20 @@ def parse_date_details(text: str) -> Dict[str, Any]:
 
     is_grad_context = bool(GRADUATION_CONTEXT_RE.search(text))
     is_expected = bool(re.search(r"\b(?:expected|pursuing)\b", text, re.IGNORECASE))
+
+    shared_yr_match = SHARED_YEAR_MONTH_RANGE_PATTERN.search(text)
+    if shared_yr_match:
+        yr = shared_yr_match.group(3)
+        start_str = normalize_date_token(f"{shared_yr_match.group(1)} {yr}")
+        end_str = normalize_date_token(f"{shared_yr_match.group(2)} {yr}")
+        return {
+            "start_date": start_str,
+            "end_date": end_str,
+            "graduation_date": end_str if is_grad_context else None,
+            "is_expected": is_expected,
+            "date_type": "range",
+            "raw_match": shared_yr_match.group(0),
+        }
 
     range_match = DATE_RANGE_PATTERN.search(text)
     if range_match:

@@ -1,0 +1,121 @@
+{
+  "file": "benchmark\\resumes\\synthetic\\pdf\\syn_01_single_col_backend.pdf",
+  "modes": {
+    "local_fast": {
+      "json_file": "benchmark\\reports\\four_mode\\syn_01_single_col_backend_local_fast.json",
+      "timings_ms": {
+        "text_extraction": 6.72,
+        "normalization": 1.2,
+        "section_mapping": 0.17,
+        "heuristic_parsing": 13.07,
+        "validation": 1.992,
+        "total": 24.01
+      },
+      "openai_extraction_telemetry": null,
+      "ai_invoked": false,
+      "ai_error": null,
+      "manual_review_fields": []
+    },
+    "openai_independent": {
+      "json_file": "benchmark\\reports\\four_mode\\syn_01_single_col_backend_openai_independent.json",
+      "timings_ms": {
+        "text_extraction": 7.2,
+        "normalization": 0.75,
+        "section_mapping": 0.11,
+        "heuristic_parsing": 2.83,
+        "validation": 1.172,
+        "ai_invocation": 15645.88,
+        "total": 15658.87
+      },
+      "openai_extraction_telemetry": {
+        "api_calls": 1,
+        "model_name": "gpt-4o-mini",
+        "api_used": "responses",
+        "tokens_input": 1924,
+        "tokens_output": 1113,
+        "tokens_total": 3037,
+        "estimated_cost_usd": 0.000956,
+        "latency_ms": 15644.27,
+        "vision_pages_sent": [],
+        "errors": []
+      },
+      "ai_invoked": true,
+      "ai_error": null,
+      "manual_review_fields": [
+        "projects[0].description",
+        "projects[0].technologies"
+      ]
+    },
+    "hybrid_accurate": {
+      "json_file": "benchmark\\reports\\four_mode\\syn_01_single_col_backend_hybrid_accurate.json",
+      "timings_ms": {
+        "text_extraction": 6.58,
+        "normalization": 0.63,
+        "section_mapping": 0.1,
+        "heuristic_parsing": 2.7,
+        "validation": 1.118,
+        "ai_invocation": 0.42,
+        "total": 11.94
+      },
+      "openai_extraction_telemetry": null,
+      "ai_invoked": false,
+      "ai_error": null,
+      "manual_review_fields": []
+    },
+    "openai_reconciled": {
+      "json_file": "benchmark\\reports\\four_mode\\syn_01_single_col_backend_openai_reconciled.json",
+      "timings_ms": {
+        "text_extraction": 6.99,
+        "normalization": 0.64,
+        "section_mapping": 0.1,
+        "heuristic_parsing": 2.86,
+        "validation": 1.115,
+        "ai_invocation": 13077.87,
+        "total": 13090.05
+      },
+      "openai_extraction_telemetry": {
+        "api_calls": 1,
+        "model_name": "gpt-4o-mini",
+        "api_used": "responses",
+        "tokens_input": 1924,
+        "tokens_output": 1113,
+        "tokens_total": 3037,
+        "estimated_cost_usd": 0.000956,
+        "latency_ms": 13069.26,
+        "vision_pages_sent": [],
+        "errors": []
+      },
+      "ai_invoked": true,
+      "ai_error": null,
+      "manual_review_fields": [
+        "education.entries[0].degree",
+        "education.degree.Course",
+        "education.entries[0].course"
+      ],
+      "discrepancy_counts": {
+        "truncated_organization_names": 2,
+        "incorrect_field_values": 3
+      },
+      "human_verification_required": [
+        {
+          "field_path": "education.entries[0].degree",
+          "reason": "conflicting_verified_values",
+          "deterministic": "B.S",
+          "openai": "B.S. in Computer Science"
+        },
+        {
+          "field_path": "education.entries[0].course",
+          "reason": "conflicting_verified_values",
+          "deterministic": "B.S",
+          "openai": "B.S. in Computer Science"
+        },
+        {
+          "field_path": "education.degree.Course",
+          "reason": "conflicting_verified_values",
+          "deterministic": "B.S",
+          "openai": "B.S. in Computer Science"
+        }
+      ]
+    }
+  }
+}

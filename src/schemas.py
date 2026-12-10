@@ -172,8 +172,9 @@ class Experience(BaseModel):
 
 class AchievementDetail(BaseModel):
     """Structured representation for standalone or embedded candidate achievements."""
+    model_config = ConfigDict(extra="ignore")
+
     title: str
-    description: Optional[str] = None
     organization: Optional[str] = None
     position: Optional[str] = None
     score: Optional[str] = None
@@ -336,7 +337,6 @@ class ProjectTargetItem(BaseModel):
     name: Optional[str] = None
     subtitle: Optional[str] = None
     role: Optional[str] = None
-    description: Optional[str] = None
     problem_statement: Optional[str] = None
     technologies: List[str] = Field(default_factory=list)
     features: List[str] = Field(default_factory=list)
@@ -353,7 +353,6 @@ class ExperienceTargetItem(BaseModel):
     employment_type: Optional[str] = None
     start_date: Optional[str] = None
     end_date: Optional[str] = None
-    description: Optional[str] = None
     responsibilities: List[str] = Field(default_factory=list)
     technologies: List[str] = Field(default_factory=list)
     achievements: List[str] = Field(default_factory=list)
@@ -555,7 +554,6 @@ class ResumeJSONSchema(BaseModel):
                     name=proj_name,
                     subtitle=proj_sub,
                     role=proj.role,
-                    description=proj.description,
                     problem_statement=proj.problem_statement,
                     technologies=list(proj.technologies or []),
                     features=list(proj.features or []),
@@ -580,7 +578,6 @@ class ResumeJSONSchema(BaseModel):
                     employment_type=exp.employment_type or exp.experience_type,
                     start_date=exp.start_date,
                     end_date=exp.end_date,
-                    description=exp.description,
                     responsibilities=resps,
                     technologies=list(exp.technologies or []),
                     achievements=list(exp.achievements or []),
@@ -598,7 +595,6 @@ class ResumeJSONSchema(BaseModel):
                 ach_out.append(
                     AchievementDetail(
                         title=item.get("title") or item.get("raw") or "",
-                        description=item.get("description") or item.get("details"),
                         organization=item.get("organization"),
                         position=item.get("position"),
                         score=item.get("score"),

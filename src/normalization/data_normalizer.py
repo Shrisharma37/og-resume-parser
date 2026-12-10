@@ -323,6 +323,14 @@ def _normalize_skills_section(raw_skills: List[str]) -> Tuple[Dict[str, Any], Li
             categories["AI/ML"].append(clean)
         elif raw_cat == "frameworks_libraries":
             categories["Frameworks & Libraries"].append(clean)
+        elif raw_cat == "domain_specific":
+            categories.setdefault("Domain-Specific Skills", []).append(clean)
+        elif raw_cat == "soft_skills":
+            categories.setdefault("Soft Skills", []).append(clean)
+        elif raw_cat == "testing_qa":
+            categories.setdefault("Testing & Quality Assurance", []).append(clean)
+        elif raw_cat == "security":
+            categories.setdefault("Cybersecurity", []).append(clean)
         else:
             categories["Tools"].append(clean)
 
@@ -650,7 +658,6 @@ def normalize_resume_data(
             "title": proj.title or proj.name,
             "name": proj.name or proj.title,
             "subtitle": getattr(proj, "subtitle", None),
-            "description": desc,
             "problem_statement": getattr(proj, "problem_statement", None),
             "technologies": techs,
             "features": list(getattr(proj, "features", []) or []),
@@ -688,7 +695,6 @@ def normalize_resume_data(
             "experience_type_label": display_type,
             "start_date": exp.start_date,
             "end_date": exp.end_date,
-            "description": exp.description,
             "responsibilities": responsibilities,
             "technologies": techs,
             "achievements": list(getattr(exp, "achievements", []) or []),

@@ -47,6 +47,7 @@ from src.normalization.text_normalizer import DocType, normalize_resume_text
 from src.parsers.experience_parser import parse_experience_candidates
 from src.parsers.heuristic_parser import (
     clean_summary_text,
+    extract_certification_items,
     extract_education,
     extract_embedded_achievements,
     extract_experience_fallback,
@@ -450,7 +451,7 @@ class ResumeParserOrchestrator:
         education_text = sections.get("education", "")
         education = extract_education(education_text)
 
-        certifications = extract_list_items(sections.get("certifications", ""))
+        certifications = extract_certification_items(sections.get("certifications", ""))
         achievements = extract_list_items(sections.get("achievements", ""))
 
         exp_text = sections.get("experience", "")

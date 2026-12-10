@@ -334,9 +334,25 @@ def _normalize_skills_section(raw_skills: List[str]) -> Tuple[Dict[str, Any], Li
 
 
 _KNOWN_CERT_ISSUERS = (
-    "nasscom", "futureskills prime", "futureskills", "cisco", "servicenow", "nptel",
-    "coursera", "udemy", "aws", "amazon web services", "google", "microsoft",
-    "ibm", "meta", "oracle", "hackerrank", "iit", "stanford", "edx",
+    "nasscom futureskills prime", "nasscom", "futureskills prime", "futureskills",
+    "cisco networking academy", "cisco", "servicenow", "nptel",
+    "amazon web services", "aws", "google cloud", "google", "microsoft",
+    "ibm", "meta", "oracle", "hackerrank", "leetcode", "freecodecamp",
+    "coursera", "udemy", "edx", "udacity", "pluralsight", "kaggle",
+    "great learning", "simplilearn", "linkedin learning", "deeplearning.ai",
+    "postman", "mongodb", "databricks", "snowflake", "comptia", "red hat",
+    "nvidia", "salesforce", "infosys springboard", "infosys", "tcs ion", "tcs",
+    "stanford", "iit", "mit", "apna college",
+)
+_ORG_SUFFIX_RE = re.compile(
+    r"\b(?:university|institute|academy|foundation|college|learning|prime|networks|systems|labs|technologies|inc|corp|online)\b",
+    re.IGNORECASE,
+)
+_CERT_TITLE_HINT_RE = re.compile(
+    r"\b(?:certification|certificate|certified|course|bootcamp|specialization|essentials|fundamentals|"
+    r"introduction|programming|developer|architect|administrator|engineer|scientist|analyst|"
+    r"track|path|masterclass|workshop|training)\b",
+    re.IGNORECASE,
 )
 _CERT_DATE_RE = re.compile(
     r"\b(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+(?:19|20)\d{2}|(?:19|20)\d{2})\b",
@@ -346,54 +362,154 @@ _CREDENTIAL_ID_RE = re.compile(
     r"(?:credential\s*id|cert(?:ificate)?\s*id|id)\s*[:#\-]\s*([A-Za-z0-9\-_]{4,})",
     re.IGNORECASE,
 )
-_CERT_URL_RE = re.compile(r"https?://[^\s\)\]>]+", re.IGNORECASE)
+_CERT_URL_RE = re.compile(r"(?:credential\s*url\s*[:\-]?\s*|verify(?:\s+at)?\s*[:\-]?\s*)?(https?://[^\s\)\]>]+)", re.IGNORECASE)
+
+
+def _issuer_match_score(segment: str) -> int:
+    """Scores how strongly a segment represents a certification issuer/platform rather than a course title."""
+    s = (segment or "").strip()
+    if not s or len(s) > 65:
+        return -5
+    low = s.lower()
+    score = 0
+    for known in _KNOWN_CERT_ISSUERS:
+        if re.search(rf"\b{re.escape(known)}\b", low):
+            # Exact / whole-segment issuer match gets highest weight
+            if re.fullmatch(rf"{re.escape(known)}(?:\s*\([^)]*\))?", low):
+                score += 6
+            else:
+                score += 3
+            break
+    if _ORG_SUFFIX_RE.search(s):
+        score += 2
+    if _CERT_TITLE_HINT_RE.search(s):
+        score -= 3
+    if len(s.split()) <= 3:
+        score += 1
+    return score
 
 
 def _parse_certification_entry(raw_cert: str) -> Dict[str, Any]:
     """Parses raw certification string into structured {raw, name, issuer, issuing_organization, issue_date, year, expiration_date, credential_id, credential_url, skills}."""
-    year_m = re.search(r"\b((?:19|20)\d{2})\b", raw_cert)
-    year = year_m.group(1) if year_m else None
+    work = raw_cert.strip()
 
-    date_m = _CERT_DATE_RE.search(raw_cert)
-    issue_date = date_m.group(0).strip() if date_m else year
+    url_m = _CERT_URL_RE.search(work)
+    credential_url = url_m.group(1).rstrip(".,;)") if url_m else None
+    if url_m:
+        work = (work[:url_m.start()] + " " + work[url_m.end():]).strip()
 
     exp_m = re.search(
         r"(?:exp(?:ires|iration)?|valid\s+(?:until|till|thru))\s*[:\-]?\s*([A-Za-z]*\.?\s*(?:19|20)\d{2})",
-        raw_cert,
+        work,
         re.IGNORECASE,
     )
     expiration_date = exp_m.group(1).strip() if exp_m else None
+    if exp_m:
+        work = (work[:exp_m.start()] + " " + work[exp_m.end():]).strip()
 
-    cred_m = _CREDENTIAL_ID_RE.search(raw_cert)
+    cred_m = _CREDENTIAL_ID_RE.search(work)
     credential_id = cred_m.group(1).strip() if cred_m else None
+    if cred_m:
+        work = (work[:cred_m.start()] + " " + work[cred_m.end():]).strip()
 
-    url_m = _CERT_URL_RE.search(raw_cert)
-    credential_url = url_m.group(0).rstrip(".,;)") if url_m else None
+    date_m = _CERT_DATE_RE.search(work)
+    issue_date = date_m.group(0).strip() if date_m else None
+    year_m = re.search(r"\b((?:19|20)\d{2})\b", issue_date or raw_cert)
+    year = year_m.group(1) if year_m else None
+    if not issue_date and year:
+        issue_date = year
+
+    # Remove empty/date/Issued tails before splitting title vs issuing organization
+    work = re.sub(
+        r"[|\-–—,]?\s*\bissued?(?:\s+(?:on|in))?\s*[:\-]?\s*(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+)?(?:19|20)\d{2}\b",
+        "",
+        work,
+        flags=re.IGNORECASE,
+    )
+    work = re.sub(
+        r"\s*\(\s*(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+)?(?:19|20)\d{2}\s*\)\s*$",
+        "",
+        work,
+        flags=re.IGNORECASE,
+    )
+    work = re.sub(r",\s*(?:19|20)\d{2}\s*\)", ")", work)
+    work = re.sub(
+        r"(?:\s*[|\-–—·,]\s*|\s+)(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+)?(?:19|20)\d{2}\s*$",
+        "",
+        work,
+        flags=re.IGNORECASE,
+    ).strip(" |·-–—,:")
+
+    # Split parts across pipe, dashes, middot, or colon while filtering pure metadata segments
+    raw_parts = [
+        p.strip(" ,|·-–—")
+        for p in re.split(r"\s*\|\s*|\s+[—–]\s+|\s+-\s+|\s+·\s+", work)
+        if p.strip(" ,|·-–—")
+    ]
+    parts = [
+        p for p in raw_parts
+        if not _CERT_DATE_RE.fullmatch(p) and not re.fullmatch(r"(?:verify|credential|certificate)", p, re.I)
+    ]
 
     issuer: Optional[str] = None
-    name = raw_cert
-    for sep in (" — ", " – ", " - ", " · ", ": "):
-        if sep in raw_cert:
-            left, right = raw_cert.split(sep, 1)
-            if 2 <= len(left.strip()) <= 60:
-                issuer = left.strip()
-                name = right.strip()
-                break
+    name: str = work
 
+    if len(parts) >= 2:
+        # Score each segment to determine which segment is the issuing organization
+        scored = [(_issuer_match_score(p), i, p) for i, p in enumerate(parts)]
+        best_score, best_idx, best_part = max(scored, key=lambda x: (x[0], -x[1]))
+        if best_score > 0:
+            # Handle explicit "Issued by X" / "By X" prefix cleanly
+            issuer = re.sub(r"^(?:issued\s+by|by|from)\s+", "", best_part, flags=re.IGNORECASE).strip()
+            other_parts = [p for i, p in enumerate(parts) if i != best_idx]
+            name = " — ".join(other_parts).strip() if other_parts else best_part
+        elif len(parts) == 2:
+            left, right = parts[0], parts[1]
+            # Default heuristic: "Issued/Organization — Title" when left is compact,
+            # unless pipe-delimited "Long Cert Title | Org"
+            if " | " in work and len(left.split()) > len(right.split()):
+                name, issuer = left, right
+            elif 2 <= len(left) <= 55:
+                issuer, name = left, right
+    elif ": " in work and not re.match(r"^(?:http|verify|credential|id)\b", work, re.I):
+        left, right = work.split(": ", 1)
+        left_clean = left.strip()
+        is_pure_issuer = any(re.fullmatch(rf"{re.escape(k)}", left_clean.lower()) for k in _KNOWN_CERT_ISSUERS)
+        if is_pure_issuer or (_issuer_match_score(left_clean) >= 3 and not re.search(r"\d", left_clean)):
+            issuer, name = left_clean, right.strip()
+
+    # Fallback: check "by <Issuer>" / "from <Issuer>" / trailing "(Issuer[, Year])"
     if not issuer:
-        by_m = re.search(r"\bby\s+([A-Z][A-Za-z0-9&\.\s]{2,40})(?:[,\(]|$)", raw_cert)
+        by_m = re.search(r"\b(?:issued\s+by|by|from)\s+([A-Z][A-Za-z0-9&\.\s]{2,40})(?:[,\(]|$)", work)
         if by_m:
             issuer = by_m.group(1).strip()
+            name = (work[:by_m.start()] + " " + work[by_m.end():]).strip(" ,-–—(")
         else:
-            low_raw = raw_cert.lower()
-            for known in _KNOWN_CERT_ISSUERS:
-                if known in low_raw:
-                    issuer = known.title() if known not in ("aws", "ibm", "iit", "nptel", "nasscom") else known.upper()
-                    break
+            # Handle "(Cisco, 2024)" where trailing ', 2024' may already have been turned into '(Cisco, 2024)'
+            paren_m = re.search(r"\(([^()]{2,45})\)\s*$", name)
+            if paren_m:
+                inner = re.sub(r",?\s*(?:19|20)\d{2}\b", "", paren_m.group(1)).strip(" ,")
+                if inner and _issuer_match_score(inner) >= 2:
+                    issuer = inner
+                    name = name[:paren_m.start()].strip()
+            else:
+                low_raw = raw_cert.lower()
+                for known in _KNOWN_CERT_ISSUERS:
+                    if re.search(rf"\b{re.escape(known)}\b", low_raw):
+                        issuer = known.upper() if known in ("aws", "ibm", "iit", "nptel", "nasscom") else known.title()
+                        break
 
-    # Remove trailing '(2025)' or ', 2026)' suffix cleanly from normalized name
     clean_name = re.sub(r"\s*\(\s*(?:19|20)\d{2}\s*\)\s*$", "", name).strip()
     clean_name = re.sub(r",\s*(?:19|20)\d{2}\s*\)$", ")", clean_name).strip()
+    clean_name = clean_name.strip(" |·-–—,:")
+
+    if issuer:
+        issuer = re.sub(
+            r"\s*\(\s*(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+)?(?:19|20)\d{2}\s*\)\s*$",
+            "",
+            issuer,
+            flags=re.IGNORECASE,
+        ).strip(" |·-–—,:") or None
 
     extracted_skill_map = extract_skills(raw_cert)
     cert_skills: List[str] = []

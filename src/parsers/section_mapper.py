@@ -66,10 +66,11 @@ _BASE_CANONICAL_SECTIONS: Dict[str, List[str]] = {
         r"areas?\s+of\s+expertise",
     ],
     "certifications": [
-        rf"certifications?(?:{CONJUNCTION}licenses)?",
-        r"certificates?",
-        rf"licenses?(?:{CONJUNCTION}certifications)?",
-        rf"courses?(?:{CONJUNCTION}trainings?)?",
+        rf"(?:professional|technical|online|relevant|industry)?\s*certifications?(?:{CONJUNCTION}(?:licenses|courses|trainings?|credentials|badges))?",
+        rf"licenses?(?:{CONJUNCTION}certifications?(?:{CONJUNCTION}courses)?)?",
+        r"(?:online\s+)?certificates?",
+        rf"courses?(?:{CONJUNCTION}(?:trainings?|certifications?|certificates?))?",
+        rf"trainings?(?:{CONJUNCTION}(?:certifications?|courses))?",
     ],
     "achievements": [
         rf"achievements?(?:{CONJUNCTION}awards)?",

@@ -529,6 +529,75 @@ def extract_list_items(text: str) -> List[str]:
     return items
 
 
+_CERT_BULLET_RE = re.compile(
+    r"^\s*(?:[•·\-\*▪◦►▶✔✓\u2022\u2013\u2014]|\(cid:\d+\)|\d{1,2}[\.\)])\s*"
+)
+_CERT_META_CONT_RE = re.compile(
+    r"^(?:issued?(?:\s+(?:by|on|in))?|issuer|issuing\s+org(?:anization)?|credential\s*(?:id|url)?|"
+    r"cert(?:ificate)?\s*(?:id|url)|valid\s+(?:until|till|from|thru)|expir(?:es|ation)|"
+    r"verify(?:\s+at)?|score|grade|by\s+[A-Z]|from\s+[A-Z]|"
+    r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+(?:19|20)\d{2}|"
+    r"(?:19|20)\d{2}(?:\s*[-–—]\s*(?:19|20)\d{2})?)\b",
+    re.IGNORECASE,
+)
+_CERT_ONLY_ISSUER_RE = re.compile(
+    r"^(?:nasscom(?:\s+futureskills(?:\s+prime)?)?|coursera|udemy|edx|nptel|cisco(?:\s+networking\s+academy)?|"
+    r"servicenow|aws|amazon\s+web\s+services|google(?:\s+cloud)?|microsoft|ibm|meta|oracle|hackerrank|"
+    r"freecodecamp|great\s+learning|simplilearn|linkedin\s+learning|postman|mongodb|databricks|snowflake|"
+    r"infosys(?:\s+springboard)?|tcs(?:\s+ion)?|deeplearning\.ai|kaggle|pluralsight|comptia|red\s+hat|nvidia)"
+    r"(?:\s*[·|\-–—,(].*)?$",
+    re.IGNORECASE,
+)
+
+
+def extract_certification_items(text: str) -> List[str]:
+    """
+    Extracts certification records cleanly, merging wrapped multi-line PDF descriptions,
+    credential IDs, dates, standalone issuer lines, and verification URLs into single items
+    without dropping valid certifications or creating fake split fragments.
+    """
+    if not text:
+        return []
+
+    items: List[str] = []
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+
+        has_bullet = bool(_CERT_BULLET_RE.match(stripped))
+        clean = _CERT_BULLET_RE.sub("", stripped).strip()
+        if not clean:
+            continue
+
+        low = clean.lower()
+        if low.startswith(("embedded links", "links:", "mailto:")):
+            continue
+
+        # Attach credential / verification URLs to the previous certification instead of discarding
+        if re.fullmatch(r"(?:credential\s*url\s*[:\-]?\s*)?(?:https?://|www\.)\S+", clean, re.IGNORECASE):
+            if items and "linkedin.com" not in low and "github.com" not in low:
+                items[-1] = f"{items[-1]} | {clean}"
+            continue
+
+        # If this line is NOT a new bullet item and clearly continues the previous cert
+        if items and not has_bullet:
+            prev_low = items[-1].lower()
+            is_meta_cont = bool(_CERT_META_CONT_RE.match(clean)) or clean.startswith("(")
+            is_short_issuer_only = (
+                bool(_CERT_ONLY_ISSUER_RE.fullmatch(clean))
+                and not any(sep in clean for sep in (" — ", " – ", " - "))
+                and not any(tok in prev_low for tok in ("coursera", "udemy", "nptel", "cisco", "aws", "servicenow", "nasscom", "google", "microsoft", "ibm", "meta", "oracle", "hackerrank", "postman", "mongodb"))
+            )
+            if is_meta_cont or is_short_issuer_only:
+                items[-1] = f"{items[-1]} | {clean}"
+                continue
+
+        items.append(clean)
+
+    return items
+
+
 def extract_experience_fallback(
     text: str, section_hint: Optional[str] = None
 ) -> List[Experience]:

@@ -31,6 +31,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from dotenv import load_dotenv
 
 from src.adapters.legacy_resume_adapter import LegacyResumeAdapter
+from src.ai.openai_extractor import OpenAIExtractionResult, OpenAIResumeExtractor
 from src.ai.openai_repair_client import (
     OpenAIRepairClient,
     estimate_openai_cost_usd,
